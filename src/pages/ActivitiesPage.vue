@@ -10,7 +10,7 @@ import {
   activityState,
   activityStatuses,
   businessById,
-  definitionsOfTemplate,
+  definitionsOfTemplates,
   setActivityStatus,
   state,
 } from '../store/workspace'
@@ -99,7 +99,12 @@ function confirmArchive() {
 }
 
 function attributeSummary(activity: Activity) {
-  const defs = definitionsOfTemplate(activity.attributeTemplateId)
+  const ids = activity.attributeTemplateIds?.length
+    ? activity.attributeTemplateIds
+    : activity.attributeTemplateId
+      ? [activity.attributeTemplateId]
+      : []
+  const defs = definitionsOfTemplates(ids)
   if (!defs.length) return '未使用属性模板'
   return `${defs.length} 个字段 · ${defs.slice(0, 2).map((d) => d.name).join('、')}`
 }

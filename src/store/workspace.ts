@@ -113,6 +113,21 @@ export function definitionsOfTemplate(templateId: string | null): AttributeDefin
     .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'zh'))
 }
 
+/** 多个属性模板按顺序组合字段，同 ID 的字段只保留一次 */
+export function definitionsOfTemplates(templateIds: string[]): AttributeDefinition[] {
+  if (!templateIds?.length) return []
+  const seen = new Set<string>()
+  const result: AttributeDefinition[] = []
+  for (const id of templateIds) {
+    for (const def of definitionsOfTemplate(id)) {
+      if (seen.has(def.id)) continue
+      seen.add(def.id)
+      result.push(def)
+    }
+  }
+  return result
+}
+
 export function templatesForBusiness(businessId: string | null): TaskTemplate[] {
   return db.taskTemplates.filter(
     (t) =>
@@ -601,7 +616,14 @@ export interface ActivityInput {
   status: string
   /** 默认 true：按时间推导；手动选状态时传 false */
   statusAuto?: boolean
-  attributeTemplateId: string | null
+  /** 属性模板 ID 列表，可多选组合 */
+  attributeTemplateIds?: string[]
+  /** 兼容旧调用：未传 attributeTemplateIds 时作为单个模板使用 */
+  attributeTemplateId?: string | null
+}
+
+function normalizedTemplateIds(input: Pick<ActivityInput, 'attributeTemplateIds' | 'attributeTemplateId'>): string[] {
+  return [...new Set(input.attributeTemplateIds ?? (input.attributeTemplateId ? [input.attributeTemplateId] : []))]
 }
 
 export interface TaskGenerationSelection {
@@ -659,6 +681,7 @@ function autoReminders(task: ActivityTask) {
 
 export function createActivity(payload: ActivityCreatePayload): Activity {
   const { activity, attributeValues, selections } = payload
+  const templateIds = normalizedTemplateIds(activity)
   const item: Activity = {
     id: uid('act'),
     businessId: activity.businessId,
@@ -668,7 +691,8 @@ export function createActivity(payload: ActivityCreatePayload): Activity {
     endAt: activity.endAt,
     status: activity.status,
     statusAuto: activity.statusAuto ?? true,
-    attributeTemplateId: activity.attributeTemplateId,
+    attributeTemplateIds: templateIds,
+    attributeTemplateId: templateIds[0] ?? null,
     archivedAt: null,
     createdAt: stamp(),
     updatedAt: stamp(),
@@ -724,6 +748,7 @@ export function createActivity(payload: ActivityCreatePayload): Activity {
 export function updateActivity(id: string, activity: ActivityInput) {
   const item = activityById(id)
   if (!item) return
+  const templateIds = normalizedTemplateIds(activity)
   Object.assign(item, {
     name: activity.name.trim(),
     businessId: activity.businessId,
@@ -732,7 +757,8 @@ export function updateActivity(id: string, activity: ActivityInput) {
     endAt: activity.endAt,
     status: activity.status,
     statusAuto: activity.statusAuto ?? true,
-    attributeTemplateId: activity.attributeTemplateId,
+    attributeTemplateIds: templateIds,
+    attributeTemplateId: templateIds[0] ?? null,
     updatedAt: stamp(),
   })
 }
@@ -1120,10 +1146,11 @@ export function saveAttributeTemplate(id: string | null, input: AttributeTemplat
   return tpl
 }
 
-export function deleteAttributeTemplate(id: string) {
-  db.attributeTemplates = db.attributeTemplates.filter((t) => t.id !== id)
+export function deleteAttributeTemplate(templateId: string) {
+  db.attributeTemplates = db.attributeTemplates.filter((t) => t.id !== templateId)
   db.activities.forEach((a) => {
-    if (a.attributeTemplateId === id) a.attributeTemplateId = null
+    a.attributeTemplateIds = (a.attributeTemplateIds ?? []).filter((id) => id !== templateId)
+    a.attributeTemplateId = a.attributeTemplateIds[0] ?? null
   })
 }
 

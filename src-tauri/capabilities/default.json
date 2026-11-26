@@ -13,6 +13,7 @@
     "updater:default",
     "process:allow-restart",
     "process:allow-exit",
-    "autostart:default"
+    "autostart:default",
+    "shell:allow-open"
   ]
 }

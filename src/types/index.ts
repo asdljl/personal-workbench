@@ -87,6 +87,9 @@ export interface Activity extends BaseEntity {
   status: string
   /** true = 按起止时间自动推导；false = 用户手动指定 */
   statusAuto: boolean
+  /** 属性模板 ID 列表，可多选组合 */
+  attributeTemplateIds: string[]
+  /** 兼容旧数据：保留首个模板 ID；写入时与 attributeTemplateIds 同步 */
   attributeTemplateId: string | null
   archivedAt: string | null
 }

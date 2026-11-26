@@ -19,7 +19,7 @@ import {
   attributeValuesOf,
   businessById,
   createActivity,
-  definitionsOfTemplate,
+  definitionsOfTemplates,
   setActivityAttributeValues,
   setActivityStatus,
   state,
@@ -30,6 +30,8 @@ import {
 import type { Activity, AttributeDefinition, TaskTemplate } from '../types'
 import { formatDate, formatDateTime, formatRange, formatTime, fromLocalInput, toLocalInput } from '../utils/date'
 import { toastError, toastSuccess } from '../composables/useToast'
+import { copyText } from '../utils/clipboard'
+import { normalizeExternalUrl, openExternal } from '../utils/openExternal'
 
 const props = defineProps<{
   drawerKey: string
@@ -56,7 +58,7 @@ const form = reactive({
   endAt: '',
   status: 'planning',
   statusAuto: true,
-  attributeTemplateId: null as string | null,
+  attributeTemplateIds: [] as string[],
 })
 const attributeValues = reactive<Record<string, string | number | string[] | null>>({})
 const selections = reactive<Record<string, string[]>>({})
@@ -84,7 +86,9 @@ function loadActivity() {
   form.endAt = toLocalInput(a.endAt)
   form.status = a.status
   form.statusAuto = a.statusAuto
-  form.attributeTemplateId = a.attributeTemplateId
+  form.attributeTemplateIds = [
+    ...(a.attributeTemplateIds?.length ? a.attributeTemplateIds : a.attributeTemplateId ? [a.attributeTemplateId] : []),
+  ]
 
   Object.keys(attributeValues).forEach((k) => delete attributeValues[k])
   attributeValuesOf(a.id).forEach((v) => {
@@ -166,19 +170,28 @@ const availableAttributeTemplates = computed(() =>
 )
 
 const dynamicDefinitions = computed<AttributeDefinition[]>(() =>
-  definitionsOfTemplate(form.attributeTemplateId),
+  definitionsOfTemplates(form.attributeTemplateIds),
 )
 
-// 切换业务后，若当前属性模板对该业务不可用则清空，避免出现无来源的字段
+function toggleAttributeTemplate(id: string) {
+  form.attributeTemplateIds = form.attributeTemplateIds.includes(id)
+    ? form.attributeTemplateIds.filter((x) => x !== id)
+    : [...form.attributeTemplateIds, id]
+}
+
+// 切换业务后清掉该业务下不再可用的模板，避免留下无来源的字段
 watch(
   () => form.businessId,
   () => {
-    if (!form.attributeTemplateId) return
-    const stillValid = availableAttributeTemplates.value.some((t) => t.id === form.attributeTemplateId)
-    if (!stillValid) {
-      form.attributeTemplateId = null
-      Object.keys(attributeValues).forEach((k) => delete attributeValues[k])
-    }
+    if (!form.attributeTemplateIds.length) return
+    const available = new Set(availableAttributeTemplates.value.map((t) => t.id))
+    const removed = form.attributeTemplateIds.filter((id) => !available.has(id))
+    form.attributeTemplateIds = form.attributeTemplateIds.filter((id) => available.has(id))
+    if (!removed.length) return
+    const validIds = new Set(dynamicDefinitions.value.map((d) => d.id))
+    Object.keys(attributeValues).forEach((k) => {
+      if (!validIds.has(k)) delete attributeValues[k]
+    })
   },
 )
 
@@ -303,7 +316,7 @@ function submitCreate() {
         endAt: fromLocalInput(form.endAt),
         status: form.status,
         statusAuto: form.statusAuto,
-        attributeTemplateId: form.attributeTemplateId,
+        attributeTemplateIds: [...form.attributeTemplateIds],
       },
       attributeValues: { ...attributeValues },
       selections: selectionsPayload.value,
@@ -330,7 +343,7 @@ function submitEdit() {
     endAt: fromLocalInput(form.endAt),
     status: form.status,
     statusAuto: form.statusAuto,
-    attributeTemplateId: form.attributeTemplateId,
+    attributeTemplateIds: [...form.attributeTemplateIds],
   })
   setActivityAttributeValues(activity.value.id, { ...attributeValues })
   submitting.value = false
@@ -386,7 +399,7 @@ const timelineItems = computed(() => {
 const businessName = computed(() => businessById(form.businessId)?.name ?? '未归属业务')
 
 const attrSummary = computed(() => {
-  const defs = definitionsOfTemplate(form.attributeTemplateId)
+  const defs = definitionsOfTemplates(form.attributeTemplateIds)
   return defs.map((def) => ({
     def,
     value: attributeValues[def.id],
@@ -398,6 +411,36 @@ function formatAttrValue(def: AttributeDefinition, value: unknown) {
   if (Array.isArray(value)) return value.join('、') || '未填写'
   if (def.type === 'datetime' && typeof value === 'string') return formatDateTime(value)
   return String(value)
+}
+
+const templateNames = computed(
+  () =>
+    form.attributeTemplateIds
+      .map((id) => state.attributeTemplates.find((t) => t.id === id)?.name)
+      .filter((name): name is string => Boolean(name))
+      .join('、') || '未使用',
+)
+
+async function copyAttrValue(value: unknown) {
+  const text = Array.isArray(value) ? value.join('、') : value === undefined || value === null ? '' : String(value)
+  if (!text) {
+    toastError('复制失败', '该字段没有内容')
+    return
+  }
+  const ok = await copyText(text)
+  if (ok) toastSuccess('已复制', text.length > 30 ? `${text.slice(0, 30)}…` : text)
+  else toastError('复制失败', '未能访问剪贴板')
+}
+
+async function openAttrUrl(value: unknown) {
+  const raw = Array.isArray(value) ? value[0] : value
+  if (typeof raw !== 'string' || !raw.trim()) {
+    toastError('打开失败', '该字段没有链接')
+    return
+  }
+  const ok = await openExternal(raw)
+  if (ok) toastSuccess('已打开链接', normalizeExternalUrl(raw.trim()))
+  else toastError('打开失败', '无法调用系统浏览器')
 }
 
 function startEdit() {
@@ -521,14 +564,21 @@ function startEdit() {
       <template v-if="view === 'edit' || step === 2">
         <div v-if="view === 'edit'" class="section-divider">自定义属性</div>
         <div class="field">
-          <label class="field-label">属性模板</label>
-          <select v-model="form.attributeTemplateId" class="select">
-            <option :value="null">不使用模板</option>
-            <option v-for="tpl in availableAttributeTemplates" :key="tpl.id" :value="tpl.id">
-              {{ tpl.name }}{{ tpl.scope === 'business' ? '（业务专属）' : '' }}
-            </option>
-          </select>
-          <span class="field-hint">未选择模板时仍可保存活动基础信息。</span>
+          <label class="field-label">属性模板（可多选组合）</label>
+          <div v-if="availableAttributeTemplates.length" class="tpl-choose">
+            <button
+              v-for="tpl in availableAttributeTemplates"
+              :key="tpl.id"
+              type="button"
+              class="chip"
+              :class="{ on: form.attributeTemplateIds.includes(tpl.id) }"
+              @click="toggleAttributeTemplate(tpl.id)"
+            >
+              {{ tpl.name }}<em v-if="tpl.scope === 'business'">业务专属</em>
+            </button>
+          </div>
+          <EmptyState v-else compact title="暂无属性模板" desc="可到配置中心创建，或不使用模板直接继续。" />
+          <span class="field-hint">选中的模板字段会合并到下方，再次点击可取消；未选择时仍可保存基础信息。</span>
         </div>
 
         <div v-if="dynamicDefinitions.length" class="dynamic-fields">
@@ -694,7 +744,7 @@ function startEdit() {
           <div class="confirm-row">
             <span>属性模板</span>
             <strong>
-              {{ state.attributeTemplates.find((t) => t.id === form.attributeTemplateId)?.name ?? '未使用' }}
+              {{ templateNames }}
               <template v-if="attrSummary.length">（{{ attrSummary.length }} 个字段）</template>
             </strong>
           </div>
@@ -744,7 +794,7 @@ function startEdit() {
           </div>
           <div class="info-row">
             <span>属性模板</span>
-            <strong>{{ state.attributeTemplates.find((t) => t.id === form.attributeTemplateId)?.name ?? '未使用' }}</strong>
+            <strong>{{ templateNames }}</strong>
           </div>
         </div>
 
@@ -755,7 +805,22 @@ function startEdit() {
         <div v-if="attrSummary.length" class="attr-grid">
           <div v-for="row in attrSummary" :key="row.def.id" class="attr-item">
             <span>{{ row.def.name }}</span>
-            <strong>{{ formatAttrValue(row.def, row.value) }}</strong>
+            <div class="attr-value-line">
+              <strong>{{ formatAttrValue(row.def, row.value) }}</strong>
+              <span v-if="['text', 'textarea', 'url'].includes(row.def.type)" class="attr-actions">
+                <button class="attr-action" title="复制" @click="copyAttrValue(row.value)">
+                  <AppIcon name="link" :size="12" />
+                </button>
+                <button
+                  v-if="row.def.type === 'url' && row.value"
+                  class="attr-action"
+                  title="打开链接"
+                  @click="openAttrUrl(row.value)"
+                >
+                  <AppIcon name="external" :size="12" />
+                </button>
+              </span>
+            </div>
           </div>
         </div>
         <p v-else class="muted-text">该活动未使用属性模板。</p>
@@ -986,6 +1051,17 @@ function startEdit() {
   border-color: rgba(67, 139, 255, 0.35);
   font-weight: 600;
 }
+.tpl-choose {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tpl-choose .chip em {
+  font-style: normal;
+  font-size: 10px;
+  margin-left: 5px;
+  color: var(--text-tertiary);
+}
 
 .template-summary {
   display: flex;
@@ -1199,6 +1275,32 @@ function startEdit() {
   font-size: 12.5px;
   font-weight: 600;
   word-break: break-all;
+}
+.attr-value-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+.attr-value-line strong {
+  flex: 1;
+  min-width: 0;
+}
+.attr-actions {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+.attr-action {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  color: var(--primary);
+  background: rgba(67, 139, 255, 0.1);
+}
+.attr-action:hover {
+  background: rgba(67, 139, 255, 0.2);
 }
 .muted-text {
   font-size: 12px;

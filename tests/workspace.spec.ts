@@ -10,9 +10,11 @@ import {
   createBusiness,
   createBusinessField,
   deleteActivityStatus,
+  deleteAttributeTemplate,
   deleteBusinessField,
   statusLabel,
   createActivity,
+  definitionsOfTemplates,
   delayTask,
   deleteTaskTemplate,
   initWorkspace,
@@ -29,6 +31,7 @@ import {
   taskById,
   tasksOfActivity,
   tickReminders,
+  updateActivity,
   updateTask,
 } from '../src/store/workspace'
 
@@ -324,5 +327,65 @@ describe('统计口径与筛选基础', () => {
     expect(activeBusinesses.value.length).toBe(before - 1)
     expect(activeBusinesses.value.some((b) => b.id === 'biz_game_b')).toBe(false)
     expect(activityById('act_christmas')?.name).toBe('圣诞派对活动')
+  })
+})
+
+describe('活动属性模板多选组合', () => {
+  const baseInput = {
+    name: '组合模板活动',
+    businessId: null,
+    description: '',
+    startAt: null,
+    endAt: null,
+    status: 'planning',
+  }
+
+  it('合并多个模板字段并去掉重复字段', () => {
+    const ids = definitionsOfTemplates(['atpl_operation', 'atpl_review']).map((d) => d.id)
+    expect(ids).toEqual(['def_channel', 'def_owner', 'def_page', 'def_goal', 'def_review'])
+  })
+
+  it('创建活动时保存模板列表，并同步兼容字段为首个模板', () => {
+    const activity = createActivity({
+      activity: { ...baseInput, attributeTemplateIds: ['atpl_operation', 'atpl_review'] },
+      attributeValues: {},
+      selections: [],
+    })
+    expect(activity.attributeTemplateIds).toEqual(['atpl_operation', 'atpl_review'])
+    expect(activity.attributeTemplateId).toBe('atpl_operation')
+  })
+
+  it('旧的单模板入参仍可写入并转成数组', () => {
+    const activity = createActivity({
+      activity: { ...baseInput, attributeTemplateId: 'atpl_review' },
+      attributeValues: {},
+      selections: [],
+    })
+    expect(activity.attributeTemplateIds).toEqual(['atpl_review'])
+  })
+
+  it('编辑活动可替换模板组合', () => {
+    const activity = createActivity({
+      activity: { ...baseInput, attributeTemplateIds: ['atpl_operation', 'atpl_review'] },
+      attributeValues: {},
+      selections: [],
+    })
+    updateActivity(activity.id, {
+      ...baseInput,
+      attributeTemplateIds: ['atpl_review'],
+    })
+    expect(activityById(activity.id)?.attributeTemplateIds).toEqual(['atpl_review'])
+    expect(activityById(activity.id)?.attributeTemplateId).toBe('atpl_review')
+  })
+
+  it('删除模板时从所有活动中清除引用', () => {
+    const activity = createActivity({
+      activity: { ...baseInput, attributeTemplateIds: ['atpl_operation', 'atpl_review'] },
+      attributeValues: {},
+      selections: [],
+    })
+    deleteAttributeTemplate('atpl_review')
+    expect(activityById(activity.id)?.attributeTemplateIds).toEqual(['atpl_operation'])
+    expect(activityById(activity.id)?.attributeTemplateId).toBe('atpl_operation')
   })
 })

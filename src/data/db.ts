@@ -23,7 +23,7 @@ import { getSqlite } from './sqlite'
 import { nowISO } from '../utils/date'
 
 const STORAGE_KEY = 'pgow.database'
-const SCHEMA_VERSION = 3
+const SCHEMA_VERSION = 4
 
 type Row = Record<string, unknown>
 
@@ -163,6 +163,7 @@ const TABLES: TableSpec[] = [
       'status',
       'status_auto',
       'attribute_template_id',
+      'attribute_template_ids',
       'archived_at',
       'created_at',
       'updated_at',
@@ -177,7 +178,8 @@ const TABLES: TableSpec[] = [
         end_at: a.endAt,
         status: a.status,
         status_auto: a.statusAuto ? 1 : 0,
-        attribute_template_id: a.attributeTemplateId,
+        attribute_template_id: a.attributeTemplateIds?.[0] ?? a.attributeTemplateId ?? null,
+        attribute_template_ids: JSON.stringify(a.attributeTemplateIds ?? []),
         archived_at: a.archivedAt,
         created_at: a.createdAt,
         updated_at: a.updatedAt,
@@ -484,6 +486,11 @@ function toActivity(r: Row): Activity {
     endAt: asNullableString(r.end_at),
     status: asString(r.status, 'planning'),
     statusAuto: r.status_auto === null || r.status_auto === undefined ? true : asBool(r.status_auto),
+    attributeTemplateIds: (() => {
+      const ids = asJson<string[]>(r.attribute_template_ids, []).filter((id) => typeof id === 'string' && id)
+      const legacy = asNullableString(r.attribute_template_id)
+      return ids.length ? ids : legacy ? [legacy] : []
+    })(),
     attributeTemplateId: asNullableString(r.attribute_template_id),
     archivedAt: asNullableString(r.archived_at),
     createdAt: asString(r.created_at),
@@ -750,6 +757,19 @@ type Migration = (db: Database) => Database
 
 const migrations: Record<number, Migration> = {
   1: (db) => ({ ...db, schemaVersion: 1 }),
+  // v4：活动属性模板支持多选组合
+  4: (db) => ({
+    ...db,
+    schemaVersion: 4,
+    activities: db.activities.map((a) => ({
+      ...a,
+      attributeTemplateIds: a.attributeTemplateIds?.length
+        ? a.attributeTemplateIds
+        : a.attributeTemplateId
+          ? [a.attributeTemplateId]
+          : [],
+    })),
+  }),
   // v3：业务自定义字段 + 可配置活动状态
   3: (db) => ({
     ...db,
@@ -780,7 +800,14 @@ function ensureShape(raw: Partial<Database>): Database {
   return {
     schemaVersion: raw.schemaVersion ?? SCHEMA_VERSION,
     businesses: (raw.businesses ?? []).map((b) => ({ ...b, iconUrl: b.iconUrl ?? null })),
-    activities: raw.activities ?? [],
+    activities: (raw.activities ?? []).map((a) => ({
+      ...a,
+      attributeTemplateIds: a.attributeTemplateIds?.length
+        ? a.attributeTemplateIds
+        : a.attributeTemplateId
+          ? [a.attributeTemplateId]
+          : [],
+    })),
     attributeDefinitions: raw.attributeDefinitions ?? [],
     attributeTemplates: raw.attributeTemplates ?? [],
     activityAttributeValues: raw.activityAttributeValues ?? [],
