@@ -14,10 +14,9 @@ import {
   isOverdue,
   setBusinessStatus,
   state,
-  updateBusiness,
-} from '../store/workspace'
+  updateBusiness, businessFields, businessFieldValuesOf } from '../store/workspace'
 import { formatDate, formatRange } from '../utils/date'
-import { toastSuccess } from '../composables/useToast'
+import { toastSuccess, toastWarning } from '../composables/useToast'
 
 const props = defineProps<{
   drawerKey: string
@@ -41,7 +40,13 @@ const iconPreview = computed(() => {
   return /^(https?:)?\/\//.test(url) && !iconBroken.value ? url : ''
 })
 
-const form = reactive({ name: '', color: palette[0], iconUrl: '', description: '' })
+const form = reactive({
+  name: '',
+  color: palette[0],
+  iconUrl: '',
+  description: '',
+  fieldValues: {} as Record<string, string | boolean>,
+})
 const errors = reactive<Record<string, string>>({})
 const initialSnapshot = ref('')
 
@@ -52,6 +57,12 @@ function load() {
   form.color = b.color
   form.iconUrl = b.iconUrl ?? ''
   form.description = b.description
+  form.fieldValues = {}
+  for (const [fieldId, value] of Object.entries(businessFieldValuesOf(b.id))) {
+    const field = businessFields.value.find((f) => f.id === fieldId)
+    if (field?.type === 'boolean') form.fieldValues[fieldId] = Boolean(value)
+    else form.fieldValues[fieldId] = value === null || value === undefined ? '' : String(value)
+  }
   initialSnapshot.value = JSON.stringify(form)
 }
 
@@ -88,12 +99,21 @@ function save() {
     errors.name = '已存在同名业务'
     return
   }
+  // 自定义字段必填校验
+  const missing = businessFields.value.find(
+    (f) => f.required && !String(form.fieldValues[f.id] ?? '').trim(),
+  )
+  if (missing) {
+    toastWarning(`请填写「${missing.name}」`)
+    return
+  }
   if (view.value === 'create') {
     const created = createBusiness({
       name: form.name,
       color: form.color,
       iconUrl: form.iconUrl,
       description: form.description,
+      fieldValues: normalizedFieldValues(),
     })
     toastSuccess('业务已创建', created.name)
     closeDrawer()
@@ -103,11 +123,43 @@ function save() {
       color: form.color,
       iconUrl: form.iconUrl,
       description: form.description,
+      fieldValues: normalizedFieldValues(),
     })
     toastSuccess('业务已保存', form.name)
     view.value = 'view'
   }
 }
+
+/** 按字段类型把表单里的字符串转成存储值 */
+function normalizedFieldValues() {
+  const result: Record<string, string | number | boolean> = {}
+  for (const field of businessFields.value) {
+    const raw = form.fieldValues[field.id]
+    if (field.type === 'boolean') {
+      result[field.id] = Boolean(raw)
+      continue
+    }
+    const text = String(raw ?? '').trim()
+    if (!text) continue
+    result[field.id] = field.type === 'number' ? Number(text) : text
+  }
+  return result
+}
+
+const customInfo = computed(() => {
+  const b = business.value
+  if (!b) return []
+  const values = businessFieldValuesOf(b.id)
+  return businessFields.value
+    .map((field) => {
+      const value = values[field.id]
+      let text = ''
+      if (field.type === 'boolean') text = value ? '是' : ''
+      else text = value === null || value === undefined ? '' : String(value)
+      return { name: field.name, value: text }
+    })
+    .filter((item) => item.value)
+})
 
 const activities = computed(() =>
   state.activities.filter((a) => a.businessId === props.id && a.status !== 'archived'),
@@ -228,6 +280,43 @@ function restore() {
         <label class="field-label">业务描述</label>
         <textarea v-model="form.description" class="textarea" placeholder="产品线定位、活动节奏、负责范围" />
       </div>
+
+      <template v-if="businessFields.length">
+        <div class="section-divider">自定义信息</div>
+        <div v-for="field in businessFields" :key="field.id" class="field">
+          <label class="field-label">
+            {{ field.name }}
+            <span v-if="field.required" class="req">*</span>
+          </label>
+
+          <select
+            v-if="field.type === 'select'"
+            class="select"
+            :value="form.fieldValues[field.id] ?? ''"
+            @change="form.fieldValues[field.id] = ($event.target as HTMLSelectElement).value"
+          >
+            <option value="">请选择</option>
+            <option v-for="option in field.options" :key="option" :value="option">{{ option }}</option>
+          </select>
+
+          <label v-else-if="field.type === 'boolean'" class="check-line">
+            <input
+              type="checkbox"
+              :checked="Boolean(form.fieldValues[field.id])"
+              @change="form.fieldValues[field.id] = ($event.target as HTMLInputElement).checked"
+            />
+            是
+          </label>
+
+          <input
+            v-else
+            v-model="form.fieldValues[field.id]"
+            :type="field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'"
+            class="input"
+            :placeholder="field.type === 'url' ? 'https://' : field.type === 'date' ? '选择日期' : `填写${field.name}`"
+          />
+        </div>
+      </template>
     </div>
 
     <!-- 详情 -->
@@ -240,6 +329,13 @@ function restore() {
         <div>
           <strong>{{ business.name }}</strong>
           <span>创建于 {{ formatDate(business.createdAt) }}</span>
+        </div>
+      </div>
+
+      <div v-if="customInfo.length" class="custom-info">
+        <div v-for="item in customInfo" :key="item.name" class="custom-item">
+          <span>{{ item.name }}</span>
+          <strong>{{ item.value }}</strong>
         </div>
       </div>
 
@@ -402,6 +498,43 @@ function restore() {
 .detail-body {
   display: flex;
   flex-direction: column;
+}
+.section-divider {
+  margin: 6px 0 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+}
+.check-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.custom-info {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.custom-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.6);
+}
+.custom-item span {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.custom-item strong {
+  font-size: 13px;
+  font-weight: 600;
+  word-break: break-all;
 }
 .icon-row {
   display: flex;

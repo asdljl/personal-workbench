@@ -3,8 +3,10 @@ import type SqlDatabase from '@tauri-apps/plugin-sql'
 import type {
   Activity,
   ActivityAttributeValue,
-  ActivityStatus,
+  ActivityStatusDef,
   ActivityTask,
+  BusinessField,
+  BusinessFieldValue,
   AppNotification,
   AttributeDefinition,
   AttributeTemplate,
@@ -16,11 +18,12 @@ import type {
   TaskTemplateItem,
 } from '../types'
 import { buildSeed } from './seed'
+import { DEFAULT_ACTIVITY_STATUSES, DEFAULT_BUSINESS_FIELDS } from './defaults'
 import { getSqlite } from './sqlite'
 import { nowISO } from '../utils/date'
 
 const STORAGE_KEY = 'pgow.database'
-const SCHEMA_VERSION = 2
+const SCHEMA_VERSION = 3
 
 type Row = Record<string, unknown>
 
@@ -67,6 +70,37 @@ const TABLES: TableSpec[] = [
         archived_at: b.archivedAt,
         created_at: b.createdAt,
         updated_at: b.updatedAt,
+      })),
+  },
+  {
+    name: 'business_fields',
+    idColumn: 'id',
+    columns: ['id', 'name', 'key', 'type', 'options', 'required', 'sort_order', 'created_at', 'updated_at'],
+    rows: (db) =>
+      db.businessFields.map((f) => ({
+        id: f.id,
+        name: f.name,
+        key: f.key,
+        type: f.type,
+        options: JSON.stringify(f.options ?? []),
+        required: f.required ? 1 : 0,
+        sort_order: f.sortOrder,
+        created_at: f.createdAt,
+        updated_at: f.updatedAt,
+      })),
+  },
+  {
+    name: 'business_field_values',
+    idColumn: 'id',
+    columns: ['id', 'business_id', 'field_id', 'value_json', 'created_at', 'updated_at'],
+    rows: (db) =>
+      db.businessFieldValues.map((v) => ({
+        id: v.id,
+        business_id: v.businessId,
+        field_id: v.fieldId,
+        value_json: JSON.stringify(v.value ?? null),
+        created_at: v.createdAt,
+        updated_at: v.updatedAt,
       })),
   },
   {
@@ -127,6 +161,7 @@ const TABLES: TableSpec[] = [
       'start_at',
       'end_at',
       'status',
+      'status_auto',
       'attribute_template_id',
       'archived_at',
       'created_at',
@@ -141,10 +176,27 @@ const TABLES: TableSpec[] = [
         start_at: a.startAt,
         end_at: a.endAt,
         status: a.status,
+        status_auto: a.statusAuto ? 1 : 0,
         attribute_template_id: a.attributeTemplateId,
         archived_at: a.archivedAt,
         created_at: a.createdAt,
         updated_at: a.updatedAt,
+      })),
+  },
+  {
+    name: 'activity_statuses',
+    idColumn: 'id',
+    columns: ['id', 'key', 'label', 'tone', 'system', 'sort_order', 'created_at', 'updated_at'],
+    rows: (db) =>
+      db.activityStatuses.map((s) => ({
+        id: s.id,
+        key: s.key,
+        label: s.label,
+        tone: s.tone,
+        system: s.system ? 1 : 0,
+        sort_order: s.sortOrder,
+        created_at: s.createdAt,
+        updated_at: s.updatedAt,
       })),
   },
   {
@@ -395,6 +447,33 @@ function toAttributeTemplate(r: Row): AttributeTemplate {
   }
 }
 
+function toBusinessField(r: Row): BusinessField {
+  return {
+    id: asString(r.id),
+    name: asString(r.name),
+    key: asString(r.key),
+    type: asString(r.type, 'text') as BusinessField['type'],
+    options: asJson<string[]>(r.options, []),
+    required: asBool(r.required),
+    sortOrder: asNumber(r.sort_order),
+    createdAt: asString(r.created_at),
+    updatedAt: asString(r.updated_at),
+  }
+}
+
+function toStatusDef(r: Row): ActivityStatusDef {
+  return {
+    id: asString(r.id),
+    key: asString(r.key),
+    label: asString(r.label),
+    tone: asString(r.tone, 'blue') as ActivityStatusDef['tone'],
+    system: asBool(r.system),
+    sortOrder: asNumber(r.sort_order),
+    createdAt: asString(r.created_at),
+    updatedAt: asString(r.updated_at),
+  }
+}
+
 function toActivity(r: Row): Activity {
   return {
     id: asString(r.id),
@@ -403,7 +482,8 @@ function toActivity(r: Row): Activity {
     description: asString(r.description),
     startAt: asNullableString(r.start_at),
     endAt: asNullableString(r.end_at),
-    status: asString(r.status, 'planning') as ActivityStatus,
+    status: asString(r.status, 'planning'),
+    statusAuto: r.status_auto === null || r.status_auto === undefined ? true : asBool(r.status_auto),
     attributeTemplateId: asNullableString(r.attribute_template_id),
     archivedAt: asNullableString(r.archived_at),
     createdAt: asString(r.created_at),
@@ -501,6 +581,9 @@ function toAttributeValue(r: Row): ActivityAttributeValue {
 
 async function readAll(sql: SqlDatabase): Promise<Database> {
   const businesses = await sql.select<Row[]>('SELECT * FROM businesses ORDER BY created_at')
+  const businessFields = await sql.select<Row[]>('SELECT * FROM business_fields ORDER BY sort_order')
+  const businessFieldValues = await sql.select<Row[]>('SELECT * FROM business_field_values')
+  const statuses = await sql.select<Row[]>('SELECT * FROM activity_statuses ORDER BY sort_order')
   const definitions = await sql.select<Row[]>('SELECT * FROM attribute_definitions ORDER BY sort_order')
   const attributeTemplates = await sql.select<Row[]>('SELECT * FROM attribute_templates ORDER BY created_at')
   const activities = await sql.select<Row[]>('SELECT * FROM activities ORDER BY created_at')
@@ -532,6 +615,16 @@ async function readAll(sql: SqlDatabase): Promise<Database> {
     schemaVersion: asNumber(meta.get('schemaVersion'), SCHEMA_VERSION) || SCHEMA_VERSION,
     meta: { seededAt: meta.get('seededAt') || null },
     businesses: businesses.map(toBusiness),
+    businessFields: businessFields.length ? businessFields.map(toBusinessField) : DEFAULT_BUSINESS_FIELDS,
+    businessFieldValues: businessFieldValues.map((r) => ({
+      id: asString(r.id),
+      businessId: asString(r.business_id),
+      fieldId: asString(r.field_id),
+      value: asJson<BusinessFieldValue['value']>(r.value_json, null),
+      createdAt: asString(r.created_at),
+      updatedAt: asString(r.updated_at),
+    })),
+    activityStatuses: statuses.length ? statuses.map(toStatusDef) : DEFAULT_ACTIVITY_STATUSES,
     activities: activities.map(toActivity),
     attributeDefinitions: definitions.map(toDefinition),
     attributeTemplates: attributeTemplates.map(toAttributeTemplate),
@@ -657,6 +750,18 @@ type Migration = (db: Database) => Database
 
 const migrations: Record<number, Migration> = {
   1: (db) => ({ ...db, schemaVersion: 1 }),
+  // v3：业务自定义字段 + 可配置活动状态
+  3: (db) => ({
+    ...db,
+    schemaVersion: 3,
+    businessFields: db.businessFields?.length ? db.businessFields : DEFAULT_BUSINESS_FIELDS,
+    businessFieldValues: db.businessFieldValues ?? [],
+    activityStatuses: db.activityStatuses?.length ? db.activityStatuses : DEFAULT_ACTIVITY_STATUSES,
+    activities: db.activities.map((a) => ({
+      ...a,
+      statusAuto: a.statusAuto ?? true,
+    })),
+  }),
   // v2：业务自定义图标 + 提醒 Webhook
   2: (db) => ({
     ...db,
@@ -679,6 +784,9 @@ function ensureShape(raw: Partial<Database>): Database {
     attributeDefinitions: raw.attributeDefinitions ?? [],
     attributeTemplates: raw.attributeTemplates ?? [],
     activityAttributeValues: raw.activityAttributeValues ?? [],
+    businessFields: raw.businessFields?.length ? raw.businessFields : DEFAULT_BUSINESS_FIELDS,
+    businessFieldValues: raw.businessFieldValues ?? [],
+    activityStatuses: raw.activityStatuses?.length ? raw.activityStatuses : DEFAULT_ACTIVITY_STATUSES,
     taskTemplates: raw.taskTemplates ?? [],
     tasks: raw.tasks ?? [],
     reminders: raw.reminders ?? [],
@@ -711,6 +819,9 @@ export function createEmptyDatabase(): Database {
     attributeDefinitions: [],
     attributeTemplates: [],
     activityAttributeValues: [],
+    businessFields: DEFAULT_BUSINESS_FIELDS,
+    businessFieldValues: [],
+    activityStatuses: DEFAULT_ACTIVITY_STATUSES,
     taskTemplates: [],
     tasks: [],
     reminders: [],

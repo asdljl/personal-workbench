@@ -1,5 +1,5 @@
 import { reactive } from 'vue'
-import type { ActivityStatus, TaskStatus } from '../types'
+import type { TaskStatus } from '../types'
 
 export type PageKey = 'dashboard' | 'businesses' | 'activities' | 'tasks' | 'reminders' | 'settings'
 
@@ -26,7 +26,8 @@ export interface TaskFilterState {
 export interface ActivityFilterState {
   keyword: string
   businessId: string | null
-  status: ActivityStatus | 'all'
+  /** 状态 key，来自配置中心的活动状态列表 */
+  status: string
   range: 'all' | '7d' | '30d' | '90d'
   /** 只看某一天（YYYY-MM-DD），由首页日历点击带入 */
   date: string | null

@@ -1,3 +1,4 @@
+import { DEFAULT_ACTIVITY_STATUSES, DEFAULT_BUSINESS_FIELDS } from './defaults'
 import type { Database, TaskReminder } from '../types'
 import { nowISO, dateKey } from '../utils/date'
 
@@ -32,7 +33,10 @@ function reminder(id: string, taskId: string, remindAt: string, type: TaskRemind
 
 export function buildSeed(): Database {
   return {
-    schemaVersion: 1,
+    schemaVersion: 3,
+    businessFields: DEFAULT_BUSINESS_FIELDS,
+    businessFieldValues: [],
+    activityStatuses: DEFAULT_ACTIVITY_STATUSES,
     preferences: {
       desktopNotification: true,
       upcomingWindowHours: 48,
@@ -87,6 +91,7 @@ export function buildSeed(): Database {
         startAt: at(-10, 10),
         endAt: at(5, 23, 59),
         status: 'ongoing',
+        statusAuto: true,
         attributeTemplateId: 'atpl_operation',
         archivedAt: null,
         createdAt: at(-14, 10),
@@ -100,6 +105,7 @@ export function buildSeed(): Database {
         startAt: at(25, 10),
         endAt: at(36, 23, 59),
         status: 'planning',
+        statusAuto: true,
         attributeTemplateId: 'atpl_operation',
         archivedAt: null,
         createdAt: at(-8, 16),
@@ -113,6 +119,7 @@ export function buildSeed(): Database {
         startAt: at(36, 0),
         endAt: at(51, 23, 59),
         status: 'planning',
+        statusAuto: true,
         attributeTemplateId: null,
         archivedAt: null,
         createdAt: at(-5, 9),
@@ -126,6 +133,7 @@ export function buildSeed(): Database {
         startAt: at(-24, 0),
         endAt: at(-13, 23, 59),
         status: 'ended',
+        statusAuto: true,
         attributeTemplateId: null,
         archivedAt: null,
         createdAt: at(-30, 10),
@@ -139,6 +147,7 @@ export function buildSeed(): Database {
         startAt: at(-36, 0),
         endAt: at(-23, 23, 59),
         status: 'archived',
+        statusAuto: true,
         attributeTemplateId: null,
         archivedAt: at(-20, 10),
         createdAt: at(-50, 10),
@@ -273,7 +282,7 @@ export function buildSeed(): Database {
         id: 'aav_2',
         activityId: 'act_spring',
         definitionId: 'def_owner',
-        value: '张三',
+        value: '待定',
         createdAt: at(-14, 10),
         updatedAt: at(-14, 10),
       },

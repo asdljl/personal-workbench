@@ -19,6 +19,7 @@ import { nav, newTask } from './composables/useNavigation'
 import { reminderBuckets, state, tickReminders, unreadNotifications } from './store/workspace'
 import { notificationPermission, refreshPermission, sendDesktopNotification } from './composables/useNotifications'
 import { checkForUpdate, loadCurrentVersion, updateState } from './composables/useUpdater'
+import { initQuickAddShortcut } from './composables/useQuickAddShortcut'
 import {
   cancelClosePrompt,
   closePromptVisible,
@@ -104,7 +105,10 @@ onMounted(async () => {
   // 关闭窗口的行为偏好要在原生事件前同步给 Rust
   void initWindowBehavior()
 
-  // 全局快捷键 Ctrl+Alt+N：Rust 唤起窗口后发事件，这里直接开新建任务抽屉
+  // 按用户保存的偏好注册快速添加快捷键（默认 Ctrl+Alt+N）
+  void initQuickAddShortcut()
+
+  // 全局快捷键：Rust 唤起窗口后发事件，这里直接开新建任务抽屉
   if (desktopRuntime) {
     void import('@tauri-apps/api/event')
       .then(({ listen }) => listen('app://quick-add-task', () => newTask()))

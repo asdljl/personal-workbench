@@ -11,6 +11,8 @@ export type ReminderType = 'start' | 'due' | 'custom' | 'overdue'
 export type ReminderStatus = 'pending' | 'triggered' | 'handled' | 'cancelled'
 export type AttributeType = 'text' | 'textarea' | 'url' | 'datetime' | 'number' | 'select' | 'multiselect'
 export type NotificationStatus = 'unread' | 'read'
+export type BusinessFieldType = 'text' | 'number' | 'url' | 'date' | 'select' | 'boolean'
+export type StatusTone = 'blue' | 'green' | 'gray' | 'red' | 'orange' | 'purple'
 
 export interface BaseEntity {
   id: string
@@ -81,7 +83,10 @@ export interface Activity extends BaseEntity {
   description: string
   startAt: string | null
   endAt: string | null
-  status: ActivityStatus
+  /** 状态 key，内置或用户在配置中心自定义 */
+  status: string
+  /** true = 按起止时间自动推导；false = 用户手动指定 */
+  statusAuto: boolean
   attributeTemplateId: string | null
   archivedAt: string | null
 }
@@ -139,6 +144,32 @@ export interface ReminderPreference {
   webhookUrl: string
 }
 
+/** 业务自定义字段定义（配置中心可增删改） */
+export interface BusinessField extends BaseEntity {
+  name: string
+  /** 英文标识，导出/接口里使用 */
+  key: string
+  type: BusinessFieldType
+  options: string[]
+  required: boolean
+  sortOrder: number
+}
+
+export interface BusinessFieldValue extends BaseEntity {
+  businessId: string
+  fieldId: string
+  value: string | number | boolean | null
+}
+
+/** 活动状态选项（配置中心可增删改，内置项不可删） */
+export interface ActivityStatusDef extends BaseEntity {
+  key: string
+  label: string
+  tone: StatusTone
+  system: boolean
+  sortOrder: number
+}
+
 export interface Database {
   schemaVersion: number
   businesses: GameBusiness[]
@@ -146,6 +177,9 @@ export interface Database {
   attributeDefinitions: AttributeDefinition[]
   attributeTemplates: AttributeTemplate[]
   activityAttributeValues: ActivityAttributeValue[]
+  businessFields: BusinessField[]
+  businessFieldValues: BusinessFieldValue[]
+  activityStatuses: ActivityStatusDef[]
   taskTemplates: TaskTemplate[]
   tasks: ActivityTask[]
   reminders: TaskReminder[]

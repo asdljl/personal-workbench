@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::Mutex;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -14,8 +15,42 @@ static CLOSE_MODE: AtomicU8 = AtomicU8::new(0);
 /// 首次隐藏到托盘时提示一次，避免用户以为应用被关掉了
 static TRAY_HINT_SHOWN: AtomicBool = AtomicBool::new(false);
 
+/// 当前生效的快速添加快捷键，用户改键时先注销旧的
+static CURRENT_SHORTCUT: Mutex<Option<Shortcut>> = Mutex::new(None);
+
 const TRAY_ID: &str = "main-tray";
 const TRAY_TITLE: &str = "个人工作台 · 游戏活动管理";
+
+/// 注册（或替换）快速添加任务的全局快捷键
+fn apply_quick_add_shortcut(app: &AppHandle, shortcut: Shortcut) -> Result<(), String> {
+    let manager = app.global_shortcut();
+
+    if let Some(previous) = CURRENT_SHORTCUT.lock().map_err(|e| e.to_string())?.take() {
+        let _ = manager.unregister(previous);
+    }
+
+    let handle = app.clone();
+    manager
+        .on_shortcut(shortcut, move |_app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed {
+                show_main_window(&handle);
+                let _ = handle.emit("app://quick-add-task", ());
+            }
+        })
+        .map_err(|e| format!("快捷键注册失败（可能被其他程序占用）：{e}"))?;
+
+    *CURRENT_SHORTCUT.lock().map_err(|e| e.to_string())? = Some(shortcut);
+    Ok(())
+}
+
+/// 前端在启动与修改快捷键时调用
+#[tauri::command]
+fn register_quick_add_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
+    let parsed: Shortcut = shortcut
+        .parse()
+        .map_err(|e| format!("快捷键格式不正确：{e}"))?;
+    apply_quick_add_shortcut(&app, parsed)
+}
 
 /// 数据库迁移表：只追加，不修改已发布版本的 SQL。
 /// schema 与 `src-tauri/migrations/001_init.sql` 一一对应，前端只负责读写数据，不建表。
@@ -31,6 +66,12 @@ fn migrations() -> Vec<Migration> {
             version: 2,
             description: "business_icon_and_webhook",
             sql: include_str!("../migrations/002_webhook_and_business_icon.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 3,
+            description: "business_fields_and_activity_statuses",
+            sql: include_str!("../migrations/003_business_fields_and_statuses.sql"),
             kind: MigrationKind::Up,
         },
     ]
@@ -183,7 +224,8 @@ pub fn run() {
             set_close_behavior,
             apply_close_choice,
             set_unread_badge,
-            post_webhook
+            post_webhook,
+            register_quick_add_shortcut
         ])
         .setup(|app| {
             let from_autostart = std::env::args().any(|arg| arg == "--autostart");
@@ -197,16 +239,12 @@ pub fn run() {
 
             setup_tray(app.handle())?;
 
-            // 全局快捷键：Ctrl+Alt+N 唤起窗口并打开快速添加任务
-            let quick_add = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyN);
-            let handle = app.handle().clone();
-            app.global_shortcut()
-                .on_shortcut(quick_add, move |_app, _shortcut, event| {
-                    if event.state == ShortcutState::Pressed {
-                        show_main_window(&handle);
-                        let _ = handle.emit("app://quick-add-task", ());
-                    }
-                })?;
+            // 先注册默认快捷键，前端读到用户偏好后会覆盖
+            let default_shortcut =
+                Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyN);
+            if let Err(err) = apply_quick_add_shortcut(app.handle(), default_shortcut) {
+                log::warn!("默认快捷键注册失败：{err}");
+            }
 
             Ok(())
         })

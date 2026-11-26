@@ -1,11 +1,14 @@
 import { computed, reactive, ref, watch } from 'vue'
 import type {
   Activity,
-  ActivityStatus,
+  ActivityStatusDef,
   ActivityTask,
   AppNotification,
   AttributeDefinition,
   AttributeTemplate,
+  BusinessField,
+  BusinessFieldType,
+  BusinessFieldValue,
   BusinessStatus,
   Database,
   GameBusiness,
@@ -13,6 +16,7 @@ import type {
   ReminderPreference,
   ReminderStatus,
   ReminderType,
+  StatusTone,
   TaskReminder,
   TaskStatus,
   TaskTemplate,
@@ -140,21 +144,175 @@ export const TASK_STATUS_LABEL: Record<DisplayStatus, string> = {
   overdue: '已逾期',
 }
 
-export const ACTIVITY_STATUS_LABEL: Record<ActivityStatus, string> = {
-  planning: '筹备中',
-  ongoing: '进行中',
-  ended: '已结束',
-  archived: '已归档',
-  cancelled: '已取消',
+/* ---- 活动状态（可在配置中心增删改，内置项不可删） ---- */
+
+export const activityStatuses = computed(() =>
+  [...db.activityStatuses].sort((a, b) => a.sortOrder - b.sortOrder),
+)
+
+/** 可选状态（归档不参与手动选择） */
+export const selectableActivityStatuses = computed(() =>
+  activityStatuses.value.filter((s) => s.key !== 'archived'),
+)
+
+export function statusMeta(key: string): { label: string; tone: StatusTone } {
+  const found = db.activityStatuses.find((s) => s.key === key)
+  return found ? { label: found.label, tone: found.tone } : { label: key || '未设置', tone: 'gray' }
 }
 
-export function activityState(activity: Activity): ActivityStatus {
+export function statusLabel(key: string) {
+  return statusMeta(key).label
+}
+
+/** 展示用状态：手动指定优先；自动模式按起止时间推导 */
+export function activityState(activity: Activity): string {
+  if (!activity.statusAuto) return activity.status
   if (activity.status === 'archived' || activity.status === 'cancelled') return activity.status
-  const now = new Date()
-  if (activity.startAt && now.getTime() < new Date(activity.startAt).getTime()) return 'planning'
-  if (activity.endAt && now.getTime() > new Date(activity.endAt).getTime()) return 'ended'
-  if (!activity.startAt && !activity.endAt) return 'planning'
+  const now = Date.now()
+  const start = activity.startAt ? new Date(activity.startAt).getTime() : null
+  const end = activity.endAt ? new Date(activity.endAt).getTime() : null
+  if (start !== null && now < start) return 'planning'
+  if (end !== null && now > end) return 'ended'
+  if (start === null && end === null) return 'planning'
   return 'ongoing'
+}
+
+export interface ActivityStatusInput {
+  key: string
+  label: string
+  tone: StatusTone
+}
+
+export function createActivityStatus(input: ActivityStatusInput): ActivityStatusDef {
+  const key = input.key.trim() || `custom_${Date.now().toString(36)}`
+  const item: ActivityStatusDef = {
+    id: uid('as'),
+    key: db.activityStatuses.some((s) => s.key === key) ? `${key}_${Date.now().toString(36)}` : key,
+    label: input.label.trim() || '新状态',
+    tone: input.tone,
+    system: false,
+    sortOrder: Math.max(0, ...db.activityStatuses.map((s) => s.sortOrder)) + 1,
+    createdAt: stamp(),
+    updatedAt: stamp(),
+  }
+  db.activityStatuses.push(item)
+  return item
+}
+
+export function updateActivityStatus(
+  id: string,
+  patch: Partial<Pick<ActivityStatusDef, 'label' | 'tone' | 'sortOrder'>>,
+) {
+  const item = db.activityStatuses.find((s) => s.id === id)
+  if (!item) return
+  Object.assign(item, patch)
+  item.updatedAt = stamp()
+}
+
+/** 删除自定义状态；内置或仍被活动使用时拒绝 */
+export function deleteActivityStatus(id: string): { ok: boolean; reason?: string } {
+  const item = db.activityStatuses.find((s) => s.id === id)
+  if (!item) return { ok: false, reason: '状态不存在' }
+  if (item.system) return { ok: false, reason: '内置状态不能删除，可修改文案与颜色' }
+  const used = db.activities.filter((a) => a.status === item.key).length
+  if (used > 0) return { ok: false, reason: `还有 ${used} 个活动在用这个状态` }
+  db.activityStatuses = db.activityStatuses.filter((s) => s.id !== id)
+  return { ok: true }
+}
+
+/* ---- 业务自定义字段 ---- */
+
+export const businessFields = computed(() =>
+  [...db.businessFields].sort((a, b) => a.sortOrder - b.sortOrder),
+)
+
+export interface BusinessFieldInput {
+  name: string
+  key: string
+  type: BusinessFieldType
+  options: string[]
+  required: boolean
+}
+
+function normalizeFieldKey(key: string) {
+  return key
+    .trim()
+    .replace(/[^a-zA-Z0-9_]/g, '')
+    .replace(/^[0-9]/, '')
+}
+
+export function createBusinessField(input: BusinessFieldInput): BusinessField {
+  const baseKey = normalizeFieldKey(input.key) || `field${Date.now().toString(36)}`
+  let key = baseKey
+  let suffix = 1
+  while (db.businessFields.some((f) => f.key === key)) key = `${baseKey}${suffix++}`
+  const item: BusinessField = {
+    id: uid('bf'),
+    name: input.name.trim() || '新字段',
+    key,
+    type: input.type,
+    options: input.options,
+    required: input.required,
+    sortOrder: Math.max(0, ...db.businessFields.map((f) => f.sortOrder)) + 1,
+    createdAt: stamp(),
+    updatedAt: stamp(),
+  }
+  db.businessFields.push(item)
+  return item
+}
+
+export function updateBusinessField(id: string, input: BusinessFieldInput) {
+  const item = db.businessFields.find((f) => f.id === id)
+  if (!item) return
+  item.name = input.name.trim() || item.name
+  item.type = input.type
+  item.options = input.options
+  item.required = input.required
+  item.updatedAt = stamp()
+}
+
+export function deleteBusinessField(id: string) {
+  db.businessFields = db.businessFields.filter((f) => f.id !== id)
+  db.businessFieldValues = db.businessFieldValues.filter((v) => v.fieldId !== id)
+}
+
+export function businessFieldValuesOf(businessId: string): Record<string, BusinessFieldValue['value']> {
+  const result: Record<string, BusinessFieldValue['value']> = {}
+  for (const value of db.businessFieldValues) {
+    if (value.businessId === businessId) result[value.fieldId] = value.value
+  }
+  return result
+}
+
+function syncBusinessFieldValues(
+  businessId: string,
+  values: Record<string, BusinessFieldValue['value']> | undefined,
+) {
+  if (!values) return
+  for (const [fieldId, value] of Object.entries(values)) {
+    const existing = db.businessFieldValues.find(
+      (v) => v.businessId === businessId && v.fieldId === fieldId,
+    )
+    const empty = value === null || value === '' || value === undefined
+    if (existing) {
+      if (empty) {
+        db.businessFieldValues = db.businessFieldValues.filter((v) => v.id !== existing.id)
+      } else {
+        existing.value = value
+        existing.updatedAt = stamp()
+      }
+      continue
+    }
+    if (empty) continue
+    db.businessFieldValues.push({
+      id: uid('bfv'),
+      businessId,
+      fieldId,
+      value,
+      createdAt: stamp(),
+      updatedAt: stamp(),
+    })
+  }
 }
 
 export function nextReminder(taskId: string): TaskReminder | undefined {
@@ -390,6 +548,8 @@ export interface BusinessInput {
   color: string
   iconUrl?: string | null
   description: string
+  /** 自定义字段值：fieldId -> value */
+  fieldValues?: Record<string, BusinessFieldValue['value']>
 }
 
 export function createBusiness(input: BusinessInput): GameBusiness {
@@ -405,6 +565,7 @@ export function createBusiness(input: BusinessInput): GameBusiness {
     updatedAt: stamp(),
   }
   db.businesses.unshift(item)
+  syncBusinessFieldValues(item.id, input.fieldValues)
   return item
 }
 
@@ -416,6 +577,7 @@ export function updateBusiness(id: string, input: BusinessInput) {
   item.iconUrl = input.iconUrl?.trim() || null
   item.description = input.description.trim()
   item.updatedAt = stamp()
+  syncBusinessFieldValues(id, input.fieldValues)
 }
 
 export function setBusinessStatus(id: string, status: BusinessStatus) {
@@ -436,7 +598,9 @@ export interface ActivityInput {
   description: string
   startAt: string | null
   endAt: string | null
-  status: ActivityStatus
+  status: string
+  /** 默认 true：按时间推导；手动选状态时传 false */
+  statusAuto?: boolean
   attributeTemplateId: string | null
 }
 
@@ -503,6 +667,7 @@ export function createActivity(payload: ActivityCreatePayload): Activity {
     startAt: activity.startAt,
     endAt: activity.endAt,
     status: activity.status,
+    statusAuto: activity.statusAuto ?? true,
     attributeTemplateId: activity.attributeTemplateId,
     archivedAt: null,
     createdAt: stamp(),
@@ -566,6 +731,7 @@ export function updateActivity(id: string, activity: ActivityInput) {
     startAt: activity.startAt,
     endAt: activity.endAt,
     status: activity.status,
+    statusAuto: activity.statusAuto ?? true,
     attributeTemplateId: activity.attributeTemplateId,
     updatedAt: stamp(),
   })
@@ -589,11 +755,21 @@ export function setActivityAttributeValues(
   }
 }
 
-export function setActivityStatus(id: string, status: ActivityStatus) {
+export function setActivityStatus(id: string, status: string) {
   const item = activityById(id)
   if (!item) return
   item.status = status
+  item.statusAuto = false
   item.archivedAt = status === 'archived' ? stamp() : null
+  item.updatedAt = stamp()
+}
+
+/** 恢复为按起止时间自动推导 */
+export function resetActivityStatusToAuto(id: string) {
+  const item = activityById(id)
+  if (!item) return
+  item.statusAuto = true
+  item.archivedAt = null
   item.updatedAt = stamp()
 }
 

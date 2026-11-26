@@ -3,13 +3,24 @@ import { resetDatabase } from '../src/data/db'
 import {
   activeBusinesses,
   activityById,
+  activityState,
+  businessFieldValuesOf,
+  businessFields,
+  createActivityStatus,
+  createBusiness,
+  createBusinessField,
+  deleteActivityStatus,
+  deleteBusinessField,
+  statusLabel,
   createActivity,
   delayTask,
   deleteTaskTemplate,
   initWorkspace,
   logsOfTask,
   remindersOfTask,
+  resetActivityStatusToAuto,
   saveTaskTemplate,
+  setActivityStatus,
   setBusinessStatus,
   setPreferences,
   setTaskStatus,
@@ -208,6 +219,42 @@ describe('任务状态与提醒联动', () => {
     const times = pending.map((r) => new Date(r.remindAt).getTime())
     expect(new Set(times).size).toBe(times.length)
     expect(times).toContain(new Date(sameTime).getTime())
+  })
+})
+
+describe('可配置活动状态', () => {
+  it('新增的状态可被引用并显示为自定义文案，内置状态不能删除', () => {
+    const status = createActivityStatus({ key: '', label: '暂停中', tone: 'orange' })
+    expect(statusLabel(status.key)).toBe('暂停中')
+
+    const builtin = deleteActivityStatus('as_planning')
+    expect(builtin.ok).toBe(false)
+  })
+
+  it('手动指定的状态优先于按时间推导；恢复自动后重新推导', () => {
+    const activity = activityById('act_christmas')!
+    setActivityStatus(activity.id, 'ended')
+    expect(activityState(activityById(activity.id)!)).toBe('ended')
+
+    resetActivityStatusToAuto(activity.id)
+    expect(activityById(activity.id)!.statusAuto).toBe(true)
+  })
+})
+
+describe('业务自定义字段', () => {
+  it('字段可增删，业务保存后能读到字段值', () => {
+    const field = createBusinessField({ name: '英文名', key: 'englishName', type: 'text', options: [], required: false })
+    const business = createBusiness({
+      name: '字段验证业务',
+      color: '#5B8DEF',
+      description: '',
+      fieldValues: { [field.id]: 'Field Biz' },
+    })
+    expect(businessFieldValuesOf(business.id)[field.id]).toBe('Field Biz')
+    expect(businessFields.value.some((f) => f.key === 'englishName')).toBe(true)
+
+    deleteBusinessField(field.id)
+    expect(businessFieldValuesOf(business.id)[field.id]).toBeUndefined()
   })
 })
 

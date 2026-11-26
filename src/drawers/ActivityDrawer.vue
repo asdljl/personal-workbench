@@ -12,7 +12,7 @@ import {
   replaceTopDrawer,
 } from '../composables/useNavigation'
 import {
-  ACTIVITY_STATUS_LABEL,
+  selectableActivityStatuses,
   activityById,
   activityProgress,
   activityState,
@@ -27,7 +27,7 @@ import {
   templatesForBusiness,
   updateActivity,
 } from '../store/workspace'
-import type { Activity, ActivityStatus, AttributeDefinition, TaskTemplate } from '../types'
+import type { Activity, AttributeDefinition, TaskTemplate } from '../types'
 import { formatDate, formatDateTime, formatRange, formatTime, fromLocalInput, toLocalInput } from '../utils/date'
 import { toastError, toastSuccess } from '../composables/useToast'
 
@@ -54,13 +54,13 @@ const form = reactive({
   description: '',
   startAt: '',
   endAt: '',
-  status: 'planning' as ActivityStatus,
+  status: 'planning',
+  statusAuto: true,
   attributeTemplateId: null as string | null,
 })
 const attributeValues = reactive<Record<string, string | number | string[] | null>>({})
 const selections = reactive<Record<string, string[]>>({})
 const errors = reactive<Record<string, string>>({})
-const statusTouched = ref(false)
 
 function defaultStart() {
   const d = new Date()
@@ -83,7 +83,7 @@ function loadActivity() {
   form.startAt = toLocalInput(a.startAt)
   form.endAt = toLocalInput(a.endAt)
   form.status = a.status
-  statusTouched.value = true
+  form.statusAuto = a.statusAuto
   form.attributeTemplateId = a.attributeTemplateId
 
   Object.keys(attributeValues).forEach((k) => delete attributeValues[k])
@@ -108,11 +108,11 @@ if (view.value === 'create') {
 }
 
 function resetStatusAuto() {
-  statusTouched.value = false
+  form.statusAuto = true
   form.status = derivedStatus()
 }
 
-function derivedStatus(): ActivityStatus {
+function derivedStatus(): string {
   const now = Date.now()
   const start = form.startAt ? new Date(form.startAt).getTime() : null
   const end = form.endAt ? new Date(form.endAt).getTime() : null
@@ -125,7 +125,7 @@ function derivedStatus(): ActivityStatus {
 watch(
   () => [form.startAt, form.endAt],
   () => {
-    if (!statusTouched.value) form.status = derivedStatus()
+    if (form.statusAuto) form.status = derivedStatus()
   },
 )
 
@@ -302,6 +302,7 @@ function submitCreate() {
         startAt: fromLocalInput(form.startAt),
         endAt: fromLocalInput(form.endAt),
         status: form.status,
+        statusAuto: form.statusAuto,
         attributeTemplateId: form.attributeTemplateId,
       },
       attributeValues: { ...attributeValues },
@@ -328,6 +329,7 @@ function submitEdit() {
     startAt: fromLocalInput(form.startAt),
     endAt: fromLocalInput(form.endAt),
     status: form.status,
+    statusAuto: form.statusAuto,
     attributeTemplateId: form.attributeTemplateId,
   })
   setActivityAttributeValues(activity.value.id, { ...attributeValues })
@@ -495,14 +497,17 @@ function startEdit() {
 
         <div class="field">
           <label class="field-label">活动状态</label>
-          <select v-model="form.status" class="select" @change="statusTouched = true">
-            <option v-for="(label, key) in ACTIVITY_STATUS_LABEL" :key="key" :value="key" :disabled="key === 'archived'">
-              {{ label }}
+          <select v-model="form.status" class="select" @change="form.statusAuto = false">
+            <option v-for="status in selectableActivityStatuses" :key="status.key" :value="status.key">
+              {{ status.label }}
+            </option>
+            <option v-if="!selectableActivityStatuses.some((s) => s.key === form.status)" :value="form.status">
+              {{ form.status }}
             </option>
           </select>
           <div class="status-hint">
-            <span>{{ statusTouched ? '已手动指定，不再随起止时间变化' : '默认按起止时间自动推导' }}</span>
-            <button v-if="statusTouched" type="button" class="link-btn" @click="resetStatusAuto">恢复自动</button>
+            <span>{{ form.statusAuto ? '默认按起止时间自动推导' : '已手动指定，不再随起止时间变化' }}</span>
+            <button v-if="!form.statusAuto" type="button" class="link-btn" @click="resetStatusAuto">恢复自动</button>
           </div>
         </div>
 

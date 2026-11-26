@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { ActivityStatus } from '../types'
 import type { DisplayStatus } from '../store/workspace'
+import { statusMeta } from '../store/workspace'
 
-const props = defineProps<{ status: DisplayStatus | ActivityStatus | 'active' | 'archived'; dot?: boolean }>()
+const props = defineProps<{ status: DisplayStatus | string; dot?: boolean }>()
 
 const map: Record<string, { label: string; tone: string }> = {
   todo: { label: '待开始', tone: 'gray' },
@@ -18,7 +18,12 @@ const map: Record<string, { label: string; tone: string }> = {
   active: { label: '运营中', tone: 'green' },
 }
 
-const meta = computed(() => map[props.status] ?? { label: String(props.status), tone: 'gray' })
+const meta = computed(() => {
+  const fixed = map[props.status]
+  if (fixed) return fixed
+  // 配置中心自定义的活动状态
+  return statusMeta(String(props.status))
+})
 </script>
 
 <template>

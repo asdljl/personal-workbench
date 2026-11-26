@@ -1,16 +1,24 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import { editDefinition, editTemplate, goActivities, newActivity } from '../composables/useNavigation'
 import {
+  activityStatuses,
+  businessFields,
+  createActivityStatus,
+  createBusinessField,
+  deleteActivityStatus,
   deleteAttributeDefinition,
   deleteAttributeTemplate,
+  deleteBusinessField,
   deleteTaskTemplate,
   saveAttributeTemplate,
   setPreferences,
   state,
+  updateActivityStatus,
+  updateBusinessField,
   replaceDatabase,
 } from '../store/workspace'
 import { exportDatabase, flushDatabase, importDatabase, resetDatabase, storageInfo } from '../data/db'
@@ -24,14 +32,30 @@ import {
 } from '@tauri-apps/plugin-autostart'
 import { notificationChannel, notificationPermission, refreshPermission, requestPermission } from '../composables/useNotifications'
 import { checkForUpdate, downloadAndInstall, updateState } from '../composables/useUpdater'
+import {
+  formatShortcut,
+  keyFromEvent,
+  quickAddShortcut,
+  saveQuickAddShortcut,
+} from '../composables/useQuickAddShortcut'
 import { toastError, toastSuccess, toastWarning } from '../composables/useToast'
-import type { AttributeTemplate, TaskTemplate } from '../types'
+import type { ActivityStatusDef, AttributeTemplate, BusinessField, BusinessFieldType, StatusTone, TaskTemplate } from '../types'
 
-type TabKey = 'definitions' | 'attributeTemplates' | 'taskTemplates' | 'notifications' | 'updates' | 'data'
+type TabKey =
+  | 'definitions'
+  | 'businessFields'
+  | 'attributeTemplates'
+  | 'taskTemplates'
+  | 'activityStatuses'
+  | 'notifications'
+  | 'updates'
+  | 'data'
 
 const tab = ref<TabKey>('definitions')
 const tabs: { key: TabKey; label: string; icon: string }[] = [
   { key: 'definitions', label: '属性定义', icon: 'sliders' },
+  { key: 'businessFields', label: '业务字段', icon: 'gamepad' },
+  { key: 'activityStatuses', label: '活动状态', icon: 'flag' },
   { key: 'attributeTemplates', label: '属性模板', icon: 'layers' },
   { key: 'taskTemplates', label: '任务模板', icon: 'folder' },
   { key: 'notifications', label: '提醒与通知', icon: 'bell' },
@@ -136,6 +160,144 @@ async function askPermission() {
   else if (result === 'denied') toastWarning('通知权限被拒绝', '可在系统设置中重新允许')
   else toastWarning('当前环境无法申请通知权限')
 }
+
+/* ---- 业务字段 ---- */
+const FIELD_TYPE_LABEL: Record<BusinessFieldType, string> = {
+  text: '文本',
+  number: '数字',
+  url: '链接',
+  date: '日期',
+  select: '单选',
+  boolean: '开关',
+}
+const fieldTypeOptions = (Object.keys(FIELD_TYPE_LABEL) as BusinessFieldType[]).map((value) => ({
+  value,
+  label: FIELD_TYPE_LABEL[value],
+}))
+
+const fieldEditor = ref<{
+  id: string | null
+  name: string
+  key: string
+  type: BusinessFieldType
+  optionsText: string
+  required: boolean
+} | null>(null)
+const fieldPendingDelete = ref<BusinessField | null>(null)
+
+function startFieldCreate() {
+  fieldEditor.value = { id: null, name: '', key: '', type: 'text', optionsText: '', required: false }
+}
+function startFieldEdit(field: BusinessField) {
+  fieldEditor.value = {
+    id: field.id,
+    name: field.name,
+    key: field.key,
+    type: field.type,
+    optionsText: field.options.join(', '),
+    required: field.required,
+  }
+}
+function saveField() {
+  const editor = fieldEditor.value
+  if (!editor) return
+  if (!editor.name.trim()) {
+    toastWarning('请填写字段名称')
+    return
+  }
+  const input = {
+    name: editor.name,
+    key: editor.key,
+    type: editor.type,
+    options: editor.optionsText
+      .split(/[,，]/)
+      .map((item) => item.trim())
+      .filter(Boolean),
+    required: editor.required,
+  }
+  if (editor.id) updateBusinessField(editor.id, input)
+  else createBusinessField(input)
+  fieldEditor.value = null
+  toastSuccess('业务字段已保存')
+}
+function confirmRemoveField() {
+  if (fieldPendingDelete.value) deleteBusinessField(fieldPendingDelete.value.id)
+  fieldPendingDelete.value = null
+  toastSuccess('业务字段已删除')
+}
+
+/* ---- 活动状态 ---- */
+const TONE_LABEL: Record<StatusTone, string> = {
+  blue: '蓝',
+  green: '绿',
+  gray: '灰',
+  red: '红',
+  orange: '橙',
+  purple: '紫',
+}
+const toneOptions = (Object.keys(TONE_LABEL) as StatusTone[]).map((value) => ({
+  value,
+  label: TONE_LABEL[value],
+}))
+const statusEditing = ref<ActivityStatusDef | null>(null)
+const statusDraft = reactive({ label: '', tone: 'blue' as StatusTone })
+
+function startStatusEdit(status: ActivityStatusDef) {
+  statusEditing.value = status
+  statusDraft.label = status.label
+  statusDraft.tone = status.tone
+}
+function saveStatusEdit() {
+  if (!statusEditing.value) return
+  if (!statusDraft.label.trim()) {
+    toastWarning('请填写状态名称')
+    return
+  }
+  updateActivityStatus(statusEditing.value.id, { label: statusDraft.label.trim(), tone: statusDraft.tone })
+  statusEditing.value = null
+  toastSuccess('活动状态已保存')
+}
+function addStatus() {
+  startStatusEdit(createActivityStatus({ key: '', label: '新状态', tone: 'orange' }))
+}
+function statusUsedCount(key: string) {
+  return state.activities.filter((a) => a.status === key).length
+}
+function removeStatus(status: ActivityStatusDef) {
+  const result = deleteActivityStatus(status.id)
+  if (result.ok) toastSuccess('活动状态已删除')
+  else toastWarning(result.reason || '无法删除')
+}
+
+/* ---- 快捷键 ---- */
+const capturing = ref(false)
+
+function onKeyDown(e: KeyboardEvent) {
+  if (!capturing.value) return
+  e.preventDefault()
+  e.stopPropagation()
+  if (e.key === 'Escape') {
+    capturing.value = false
+    return
+  }
+  const main = keyFromEvent(e)
+  if (!main) return
+  const mods = { ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey }
+  if (!mods.ctrl && !mods.alt && !mods.shift) {
+    toastWarning('请至少按住 Ctrl / Alt / Shift 之一')
+    return
+  }
+  const combo = formatShortcut(mods, main)
+  capturing.value = false
+  saveQuickAddShortcut(combo)
+    .then(() => toastSuccess('快捷键已更新', combo))
+    .catch((err) => toastError('设置失败', String(err)))
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeyDown, true)
+})
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeyDown, true))
 
 /* ---- Webhook ---- */
 const webhookDraft = ref(state.preferences.webhookUrl)
@@ -575,6 +737,133 @@ function scopeLabel(tpl: { scope: string; businessId: string | null }) {
         </section>
 
         <!-- 提醒与通知 -->
+        <!-- 业务字段 -->
+        <section v-else-if="tab === 'businessFields'" class="glass panel">
+          <div class="panel-head">
+            <div>
+              <h2>业务字段</h2>
+              <p>定义游戏业务的自定义信息项（例如英文名、上线日期）。新增或编辑业务时，表单会按这里的顺序渲染。</p>
+            </div>
+            <button class="btn btn-primary btn-sm" @click="startFieldCreate">
+              <AppIcon name="plus" :size="15" />
+              新增字段
+            </button>
+          </div>
+
+          <div v-if="fieldEditor" class="inline-editor">
+            <div class="editor-grid">
+              <div class="field">
+                <label class="field-label">字段名称 <span class="req">*</span></label>
+                <input v-model="fieldEditor.name" class="input" placeholder="例如：英文名" maxlength="20" />
+              </div>
+              <div class="field">
+                <label class="field-label">字段标识（英文）</label>
+                <input v-model="fieldEditor.key" class="input" placeholder="englishName，留空自动生成" />
+              </div>
+              <div class="field">
+                <label class="field-label">字段类型</label>
+                <select v-model="fieldEditor.type" class="select">
+                  <option v-for="t in fieldTypeOptions" :key="t.value" :value="t.value">{{ t.label }}</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="field-label">是否必填</label>
+                <label class="check-line"><input v-model="fieldEditor.required" type="checkbox" /> 新增业务时必须填写</label>
+              </div>
+              <div v-if="fieldEditor.type === 'select'" class="field span-2">
+                <label class="field-label">可选项（用逗号分隔）</label>
+                <input v-model="fieldEditor.optionsText" class="input" placeholder="选项A, 选项B" />
+              </div>
+            </div>
+            <div class="editor-actions">
+              <button class="btn btn-ghost btn-sm" @click="fieldEditor = null">取消</button>
+              <button class="btn btn-primary btn-sm" @click="saveField">保存字段</button>
+            </div>
+          </div>
+
+          <div class="cfg-list">
+            <div v-for="f in businessFields" :key="f.id" class="cfg-row">
+              <span class="cfg-icon">{{ FIELD_TYPE_LABEL[f.type].slice(0, 1) }}</span>
+              <div class="cfg-main">
+                <strong>{{ f.name }}<em v-if="f.required" class="req-mark">必填</em></strong>
+                <span>
+                  {{ f.key }} · {{ FIELD_TYPE_LABEL[f.type] }}
+                  <template v-if="f.type === 'select'">：{{ f.options.join(' / ') }}</template>
+                </span>
+              </div>
+              <div class="cfg-actions">
+                <button class="link-btn" @click="startFieldEdit(f)">编辑</button>
+                <button class="link-btn danger" @click="fieldPendingDelete = f">删除</button>
+              </div>
+            </div>
+            <EmptyState
+              v-if="!businessFields.length"
+              compact
+              title="还没有业务字段"
+              desc="新增字段后，业务表单里会出现对应的输入项。"
+            >
+              <button class="btn btn-ghost btn-sm" @click="startFieldCreate">新增字段</button>
+            </EmptyState>
+          </div>
+
+          <ConfirmDialog
+            v-if="fieldPendingDelete"
+            title="删除业务字段？"
+            :description="`「${fieldPendingDelete.name}」以及各业务已填写的值都会被删除，此操作不可撤销。`"
+            confirm-text="删除"
+            tone="danger"
+            icon="trash"
+            @cancel="fieldPendingDelete = null"
+            @confirm="confirmRemoveField"
+          />
+        </section>
+
+        <!-- 活动状态 -->
+        <section v-else-if="tab === 'activityStatuses'" class="glass panel">
+          <div class="panel-head">
+            <div>
+              <h2>活动状态</h2>
+              <p>创建与筛选活动时使用这里的选项。内置状态不能删除，但可以改文案和颜色。</p>
+            </div>
+            <button class="btn btn-primary btn-sm" @click="addStatus">
+              <AppIcon name="plus" :size="15" />
+              新增状态
+            </button>
+          </div>
+
+          <div class="cfg-list">
+            <div v-for="s in activityStatuses" :key="s.id" class="cfg-row">
+              <span class="tone-dot" :class="`tone-${statusEditing?.id === s.id ? statusDraft.tone : s.tone}`" />
+              <div class="cfg-main">
+                <div v-if="statusEditing?.id === s.id" class="status-edit">
+                  <input v-model="statusDraft.label" class="input input-sm" maxlength="10" />
+                  <select v-model="statusDraft.tone" class="select select-sm">
+                    <option v-for="t in toneOptions" :key="t.value" :value="t.value">{{ t.label }}</option>
+                  </select>
+                  <button class="btn btn-primary btn-sm" @click="saveStatusEdit">保存</button>
+                  <button class="btn btn-ghost btn-sm" @click="statusEditing = null">取消</button>
+                </div>
+                <template v-else>
+                  <strong>{{ s.label }}<em v-if="s.system" class="sys-mark">内置</em></strong>
+                  <span>
+                    {{ s.key }}
+                    <template v-if="statusUsedCount(s.key)"> · {{ statusUsedCount(s.key) }} 个活动在用</template>
+                  </span>
+                </template>
+              </div>
+              <div v-if="statusEditing?.id !== s.id" class="cfg-actions">
+                <button class="link-btn" @click="startStatusEdit(s)">编辑</button>
+                <button v-if="!s.system" class="link-btn danger" @click="removeStatus(s)">删除</button>
+              </div>
+            </div>
+          </div>
+
+          <p class="note">
+            <AppIcon name="info" :size="13" />
+            筹备中 / 进行中 / 已结束 三个内置状态参与“按起止时间自动推导”；自定义状态只作为手动选项出现，被活动使用后不能删除。
+          </p>
+        </section>
+
         <section v-else-if="tab === 'notifications'" class="glass panel">
           <div class="panel-head">
             <div>
@@ -703,6 +992,21 @@ function scopeLabel(tpl: { scope: string; businessId: string | null }) {
               />
               <button class="btn btn-ghost btn-sm" :disabled="webhookTesting" @click="testWebhook">
                 {{ webhookTesting ? '发送中…' : '发送测试' }}
+              </button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <strong>快速添加任务快捷键</strong>
+                <span>按下后唤起窗口并打开「新建任务」；需至少包含 Ctrl / Alt / Shift 之一。</span>
+              </div>
+              <button
+                class="shortcut-btn"
+                :class="{ capturing }"
+                :disabled="!desktopRuntime"
+                @click="capturing = !capturing"
+              >
+                {{ capturing ? '请按下组合键…（Esc 取消）' : quickAddShortcut }}
               </button>
             </div>
 
@@ -1340,6 +1644,168 @@ function scopeLabel(tpl: { scope: string; businessId: string | null }) {
   line-height: 1.75;
   color: var(--text-primary);
   white-space: pre-wrap;
+}
+
+.inline-editor {
+  padding: 16px;
+  margin-bottom: 14px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid rgba(67, 139, 255, 0.28);
+}
+.editor-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.editor-grid .span-2 {
+  grid-column: span 2;
+}
+.editor-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+.check-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 38px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.cfg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cfg-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.66);
+  border: 1px solid var(--border-soft);
+}
+.cfg-icon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  border-radius: 11px;
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: #2f74e8;
+  background: var(--primary-soft);
+}
+.cfg-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.cfg-main strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.cfg-main > span {
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+.req-mark,
+.sys-mark {
+  font-style: normal;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+.req-mark {
+  color: #d68a2e;
+  background: rgba(242, 166, 90, 0.16);
+}
+.sys-mark {
+  color: var(--text-secondary);
+  background: rgba(40, 51, 77, 0.08);
+}
+.cfg-actions {
+  display: flex;
+  gap: 12px;
+  flex: none;
+}
+.cfg-actions .link-btn.danger {
+  color: var(--danger);
+}
+.tone-dot {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+.tone-dot.tone-blue {
+  background: #5b8def;
+}
+.tone-dot.tone-green {
+  background: #42c99a;
+}
+.tone-dot.tone-gray {
+  background: #94a3b8;
+}
+.tone-dot.tone-red {
+  background: #f0646a;
+}
+.tone-dot.tone-orange {
+  background: #f2a65a;
+}
+.tone-dot.tone-purple {
+  background: #9c7bf0;
+}
+.status-edit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.status-edit .input,
+.status-edit .select {
+  width: auto;
+  min-width: 120px;
+}
+.shortcut-btn {
+  height: 34px;
+  min-width: 150px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-line);
+  background: #fff;
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.shortcut-btn:hover:not(:disabled) {
+  border-color: #438bff;
+  box-shadow: 0 0 0 3px rgba(67, 139, 255, 0.14);
+}
+.shortcut-btn.capturing {
+  color: #2f74e8;
+  border-color: #438bff;
+  background: var(--primary-soft);
+  font-family: inherit;
+}
+.shortcut-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .webhook-box {

@@ -8,6 +8,7 @@ import { nav, newActivity, openActivity } from '../composables/useNavigation'
 import {
   activityProgress,
   activityState,
+  activityStatuses,
   businessById,
   definitionsOfTemplate,
   setActivityStatus,
@@ -18,6 +19,10 @@ import { formatRange } from '../utils/date'
 import { toastSuccess } from '../composables/useToast'
 
 const filter = computed(() => nav.activityFilter)
+const statusTabs = computed(() => [
+  { key: 'all', label: '全部' },
+  ...activityStatuses.value.map((s) => ({ key: s.key, label: s.label })),
+])
 const confirmTarget = ref<Activity | null>(null)
 
 const rangeOptions = [
@@ -125,11 +130,14 @@ function attributeSummary(activity: Activity) {
       </div>
 
       <div class="quick-seg">
-        <button :class="{ active: filter.status === 'all' }" @click="nav.activityFilter.status = 'all'">全部</button>
-        <button :class="{ active: filter.status === 'ongoing' }" @click="nav.activityFilter.status = 'ongoing'">进行中</button>
-        <button :class="{ active: filter.status === 'planning' }" @click="nav.activityFilter.status = 'planning'">筹备中</button>
-        <button :class="{ active: filter.status === 'ended' }" @click="nav.activityFilter.status = 'ended'">已结束</button>
-        <button :class="{ active: filter.status === 'archived' }" @click="nav.activityFilter.status = 'archived'">已归档</button>
+        <button
+          v-for="tab in statusTabs"
+          :key="tab.key"
+          :class="{ active: filter.status === tab.key }"
+          @click="nav.activityFilter.status = tab.key"
+        >
+          {{ tab.label }}
+        </button>
       </div>
 
       <button v-if="filter.date" class="date-chip" @click="nav.activityFilter.date = null">
