@@ -137,10 +137,6 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocClick))
           </div>
         </div>
       </div>
-
-      <div class="top-divider" />
-
-      <button class="avatar-btn" aria-label="当前用户">张</button>
     </div>
   </header>
 </template>
@@ -437,19 +433,4 @@ onBeforeUnmount(() => document.removeEventListener('mousedown', onDocClick))
   margin-top: 6px;
 }
 
-.top-divider {
-  width: 1px;
-  height: 22px;
-  background: rgba(40, 51, 77, 0.1);
-}
-.avatar-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 12px;
-  color: #fff;
-  font-size: 12.5px;
-  font-weight: 700;
-  background: linear-gradient(140deg, #ffb18a, #f2829f 60%, #b47cf0);
-  box-shadow: 0 6px 14px rgba(242, 130, 159, 0.26);
-}
 </style>
