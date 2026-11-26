@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetDatabase } from '../src/data/db'
 import {
   activeBusinesses,
@@ -11,11 +11,13 @@ import {
   remindersOfTask,
   saveTaskTemplate,
   setBusinessStatus,
+  setPreferences,
   setTaskStatus,
   state,
   stats,
   taskById,
   tasksOfActivity,
+  tickReminders,
   updateTask,
 } from '../src/store/workspace'
 
@@ -206,6 +208,51 @@ describe('任务状态与提醒联动', () => {
     const times = pending.map((r) => new Date(r.remindAt).getTime())
     expect(new Set(times).size).toBe(times.length)
     expect(times).toContain(new Date(sameTime).getTime())
+  })
+})
+
+describe('Webhook 推送', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('开启后提醒触发会 POST 一条含任务与活动信息的 JSON', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = []
+    vi.stubGlobal('fetch', async (url: string, init: { body: string }) => {
+      calls.push({ url, body: JSON.parse(init.body) })
+      return { ok: true, status: 200 }
+    })
+
+    setPreferences({ webhookEnabled: true, webhookUrl: 'https://example.com/hook' })
+    const task = taskById('task_3')!
+    state.reminders
+      .filter((r) => r.taskId === 'task_3' && r.status === 'pending')
+      .forEach((r) => {
+        r.remindAt = new Date(Date.now() - 60000).toISOString()
+      })
+
+    tickReminders()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+
+    expect(calls.length).toBeGreaterThan(0)
+    expect(calls[0].url).toBe('https://example.com/hook')
+    expect(calls[0].body.event).toBe('reminder.triggered')
+    expect((calls[0].body.task as { name: string }).name).toBe(task.name)
+  })
+
+  it('关闭时不会推送', async () => {
+    const calls: unknown[] = []
+    vi.stubGlobal('fetch', async () => {
+      calls.push(1)
+      return { ok: true, status: 200 }
+    })
+    setPreferences({ webhookEnabled: false, webhookUrl: 'https://example.com/hook' })
+    state.reminders
+      .filter((r) => r.status === 'pending')
+      .forEach((r) => {
+        r.remindAt = new Date(Date.now() - 60000).toISOString()
+      })
+    tickReminders()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(calls).toHaveLength(0)
   })
 })
 

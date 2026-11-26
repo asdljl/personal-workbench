@@ -20,7 +20,7 @@ import { getSqlite } from './sqlite'
 import { nowISO } from '../utils/date'
 
 const STORAGE_KEY = 'pgow.database'
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
 
 type Row = Record<string, unknown>
 
@@ -55,12 +55,13 @@ const TABLES: TableSpec[] = [
   {
     name: 'businesses',
     idColumn: 'id',
-    columns: ['id', 'name', 'color', 'description', 'status', 'archived_at', 'created_at', 'updated_at'],
+    columns: ['id', 'name', 'color', 'icon_url', 'description', 'status', 'archived_at', 'created_at', 'updated_at'],
     rows: (db) =>
       db.businesses.map((b) => ({
         id: b.id,
         name: b.name,
         color: b.color,
+        icon_url: b.iconUrl,
         description: b.description,
         status: b.status,
         archived_at: b.archivedAt,
@@ -304,6 +305,8 @@ const TABLES: TableSpec[] = [
       'auto_start_reminder',
       'auto_due_reminder',
       'sound_enabled',
+      'webhook_enabled',
+      'webhook_url',
     ],
     rows: (db) => [
       {
@@ -313,6 +316,8 @@ const TABLES: TableSpec[] = [
         auto_start_reminder: db.preferences.autoStartReminder ? 1 : 0,
         auto_due_reminder: db.preferences.autoDueReminder ? 1 : 0,
         sound_enabled: db.preferences.soundEnabled ? 1 : 0,
+        webhook_enabled: db.preferences.webhookEnabled ? 1 : 0,
+        webhook_url: db.preferences.webhookUrl ?? '',
       },
     ],
   },
@@ -352,6 +357,7 @@ function toBusiness(r: Row): GameBusiness {
     id: asString(r.id),
     name: asString(r.name),
     color: asString(r.color, '#5B8DEF'),
+    iconUrl: asNullableString(r.icon_url),
     description: asString(r.description),
     status: r.status === 'archived' ? 'archived' : 'active',
     archivedAt: asNullableString(r.archived_at),
@@ -552,6 +558,8 @@ async function readAll(sql: SqlDatabase): Promise<Database> {
           autoStartReminder: asBool(pref.auto_start_reminder),
           autoDueReminder: asBool(pref.auto_due_reminder),
           soundEnabled: asBool(pref.sound_enabled),
+          webhookEnabled: asBool(pref.webhook_enabled),
+          webhookUrl: asString(pref.webhook_url),
         }
       : defaults,
   }
@@ -649,13 +657,24 @@ type Migration = (db: Database) => Database
 
 const migrations: Record<number, Migration> = {
   1: (db) => ({ ...db, schemaVersion: 1 }),
+  // v2：业务自定义图标 + 提醒 Webhook
+  2: (db) => ({
+    ...db,
+    schemaVersion: 2,
+    businesses: db.businesses.map((b) => ({ ...b, iconUrl: b.iconUrl ?? null })),
+    preferences: {
+      ...db.preferences,
+      webhookEnabled: db.preferences.webhookEnabled ?? false,
+      webhookUrl: db.preferences.webhookUrl ?? '',
+    },
+  }),
 }
 
 function ensureShape(raw: Partial<Database>): Database {
   const seed = buildSeed()
   return {
     schemaVersion: raw.schemaVersion ?? SCHEMA_VERSION,
-    businesses: raw.businesses ?? [],
+    businesses: (raw.businesses ?? []).map((b) => ({ ...b, iconUrl: b.iconUrl ?? null })),
     activities: raw.activities ?? [],
     attributeDefinitions: raw.attributeDefinitions ?? [],
     attributeTemplates: raw.attributeTemplates ?? [],
@@ -665,7 +684,11 @@ function ensureShape(raw: Partial<Database>): Database {
     reminders: raw.reminders ?? [],
     logs: raw.logs ?? [],
     notifications: raw.notifications ?? [],
-    preferences: raw.preferences ?? seed.preferences,
+    preferences: {
+      ...(raw.preferences ?? seed.preferences),
+      webhookEnabled: raw.preferences?.webhookEnabled ?? false,
+      webhookUrl: raw.preferences?.webhookUrl ?? '',
+    },
     meta: raw.meta ?? { seededAt: null },
   }
 }

@@ -80,6 +80,11 @@ async function loadDemo() {
   toastSuccess('已载入示例数据', '可以按需修改，或到配置中心再次清空')
 }
 
+/** 点日历上的某天：到活动管理里看当天覆盖的活动 */
+function openDay(day: Date) {
+  goActivities({ date: dateKey(day) })
+}
+
 const reminderTone = (at: string) =>
   new Date(at).getTime() < Date.now() ? 'red' : isToday(at) ? 'green' : 'orange'
 
@@ -155,7 +160,7 @@ function statCards() {
     <!-- 问候 -->
     <div class="hello">
       <div>
-        <h1 class="page-title">{{ greetingText }}，张三 <span class="wave">👋</span></h1>
+        <h1 class="page-title">{{ greetingText }} <span class="wave">👋</span></h1>
         <p class="page-desc">高效管理你的游戏活动与任务 · {{ todayText }}</p>
       </div>
       <div class="hello-actions">
@@ -400,7 +405,7 @@ function statCards() {
                 today: isToday(day),
                 marked: markedDays.has(dateKey(day)),
               }"
-              @click="goReminders('today')"
+              @click="openDay(day)""
             >
               {{ day.getDate() }}
             </button>

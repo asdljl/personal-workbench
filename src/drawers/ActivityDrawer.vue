@@ -107,6 +107,11 @@ if (view.value === 'create') {
   form.endAt = toLocalInput(defaultEnd())
 }
 
+function resetStatusAuto() {
+  statusTouched.value = false
+  form.status = derivedStatus()
+}
+
 function derivedStatus(): ActivityStatus {
   const now = Date.now()
   const start = form.startAt ? new Date(form.startAt).getTime() : null
@@ -495,6 +500,10 @@ function startEdit() {
               {{ label }}
             </option>
           </select>
+          <div class="status-hint">
+            <span>{{ statusTouched ? '已手动指定，不再随起止时间变化' : '默认按起止时间自动推导' }}</span>
+            <button v-if="statusTouched" type="button" class="link-btn" @click="resetStatusAuto">恢复自动</button>
+          </div>
         </div>
 
         <div class="field">

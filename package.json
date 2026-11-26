@@ -1,7 +1,7 @@
 {
   "name": "personal-workbench",
   "private": true,
-  "version": "0.1.6",
+  "version": "0.1.7",
   "type": "module",
   "description": "个人游戏活动管理工作台 (Tauri 2 + Vue 3 + TypeScript)",
   "scripts": {

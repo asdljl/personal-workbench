@@ -4,6 +4,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, WindowEvent,
 };
+use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_sql::{Migration, MigrationKind};
 
@@ -19,12 +20,20 @@ const TRAY_TITLE: &str = "个人工作台 · 游戏活动管理";
 /// 数据库迁移表：只追加，不修改已发布版本的 SQL。
 /// schema 与 `src-tauri/migrations/001_init.sql` 一一对应，前端只负责读写数据，不建表。
 fn migrations() -> Vec<Migration> {
-    vec![Migration {
-        version: 1,
-        description: "init_schema",
-        sql: include_str!("../migrations/001_init.sql"),
-        kind: MigrationKind::Up,
-    }]
+    vec![
+        Migration {
+            version: 1,
+            description: "init_schema",
+            sql: include_str!("../migrations/001_init.sql"),
+            kind: MigrationKind::Up,
+        },
+        Migration {
+            version: 2,
+            description: "business_icon_and_webhook",
+            sql: include_str!("../migrations/002_webhook_and_business_icon.sql"),
+            kind: MigrationKind::Up,
+        },
+    ]
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -93,6 +102,28 @@ fn apply_close_choice(app: AppHandle, choice: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Webhook 推送：走 Rust 侧 reqwest，避免 WebView 的 CORS 与 URL 作用域限制
+#[tauri::command]
+async fn post_webhook(url: String, payload: serde_json::Value) -> Result<(), String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+
+    let response = client
+        .post(&url)
+        .header("Content-Type", "application/json")
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if !response.status().is_success() {
+        return Err(format!("对方返回 HTTP {}", response.status().as_u16()));
+    }
+    Ok(())
+}
+
 /// 托盘图标角标：有未读时换成带红点的图标，并把数量写进 tooltip
 #[tauri::command]
 fn set_unread_badge(app: AppHandle, count: u32) -> Result<(), String> {
@@ -145,12 +176,14 @@ pub fn run() {
                 ])
                 .build(),
         )
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             set_close_behavior,
             apply_close_choice,
-            set_unread_badge
+            set_unread_badge,
+            post_webhook
         ])
         .setup(|app| {
             let from_autostart = std::env::args().any(|arg| arg == "--autostart");
@@ -163,6 +196,18 @@ pub fn run() {
             }
 
             setup_tray(app.handle())?;
+
+            // 全局快捷键：Ctrl+Alt+N 唤起窗口并打开快速添加任务
+            let quick_add = Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyN);
+            let handle = app.handle().clone();
+            app.global_shortcut()
+                .on_shortcut(quick_add, move |_app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        show_main_window(&handle);
+                        let _ = handle.emit("app://quick-add-task", ());
+                    }
+                })?;
+
             Ok(())
         })
         // 关闭窗口默认不退出：按用户偏好询问 / 收进托盘 / 直接退出

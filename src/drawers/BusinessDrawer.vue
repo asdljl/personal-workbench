@@ -35,8 +35,13 @@ const showDiscard = ref(false)
 const palette = ['#5B8DEF', '#F2A65A', '#9C7BF0', '#42C99A', '#F28DAE', '#57A9F5', '#E9B949']
 
 const business = computed(() => businessById(props.id))
+const iconBroken = ref(false)
+const iconPreview = computed(() => {
+  const url = form.iconUrl.trim()
+  return /^(https?:)?\/\//.test(url) && !iconBroken.value ? url : ''
+})
 
-const form = reactive({ name: '', color: palette[0], description: '' })
+const form = reactive({ name: '', color: palette[0], iconUrl: '', description: '' })
 const errors = reactive<Record<string, string>>({})
 const initialSnapshot = ref('')
 
@@ -45,6 +50,7 @@ function load() {
   if (!b) return
   form.name = b.name
   form.color = b.color
+  form.iconUrl = b.iconUrl ?? ''
   form.description = b.description
   initialSnapshot.value = JSON.stringify(form)
 }
@@ -83,11 +89,21 @@ function save() {
     return
   }
   if (view.value === 'create') {
-    const created = createBusiness({ name: form.name, color: form.color, description: form.description })
+    const created = createBusiness({
+      name: form.name,
+      color: form.color,
+      iconUrl: form.iconUrl,
+      description: form.description,
+    })
     toastSuccess('业务已创建', created.name)
     closeDrawer()
   } else if (business.value) {
-    updateBusiness(business.value.id, { name: form.name, color: form.color, description: form.description })
+    updateBusiness(business.value.id, {
+      name: form.name,
+      color: form.color,
+      iconUrl: form.iconUrl,
+      description: form.description,
+    })
     toastSuccess('业务已保存', form.name)
     view.value = 'view'
   }
@@ -191,6 +207,24 @@ function restore() {
       </div>
 
       <div class="field">
+        <label class="field-label">业务图标（在线图片 URL）</label>
+        <div class="icon-row">
+          <span class="icon-preview" :style="{ background: form.color }">
+            <img v-if="iconPreview" :src="iconPreview" alt="" @error="iconBroken = true" @load="iconBroken = false" />
+            <template v-else>{{ form.name.trim().slice(0, 1) || '业' }}</template>
+          </span>
+          <input
+            v-model="form.iconUrl"
+            class="input"
+            placeholder="https://example.com/icon.png（留空则用首字母色块）"
+            @input="iconBroken = false"
+          />
+        </div>
+        <span v-if="iconBroken" class="field-error">图片加载失败，请检查链接是否可公网访问</span>
+        <span v-else class="field-hint">支持 png / jpg / svg / webp 等在线图片；纯图标效果最好（正方形）</span>
+      </div>
+
+      <div class="field">
         <label class="field-label">业务描述</label>
         <textarea v-model="form.description" class="textarea" placeholder="产品线定位、活动节奏、负责范围" />
       </div>
@@ -198,6 +232,17 @@ function restore() {
 
     <!-- 详情 -->
     <div v-else class="detail-body">
+      <div v-if="business" class="biz-headline">
+        <span class="icon-preview" :style="{ background: business.color }">
+          <img v-if="business.iconUrl" :src="business.iconUrl" alt="" />
+          <template v-else>{{ business.name.slice(0, 1) }}</template>
+        </span>
+        <div>
+          <strong>{{ business.name }}</strong>
+          <span>创建于 {{ formatDate(business.createdAt) }}</span>
+        </div>
+      </div>
+
       <div class="desc-block">
         <p>{{ business?.description || '暂无业务描述' }}</p>
         <div class="biz-meta">
@@ -335,10 +380,56 @@ function restore() {
   color: var(--danger);
 }
 
-.form-body,
+.form-body {
+  display: flex;
+  flex-direction: column;
+}
+.biz-headline {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.biz-headline strong {
+  display: block;
+  font-size: 14px;
+  font-weight: 700;
+}
+.biz-headline span {
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
 .detail-body {
   display: flex;
   flex-direction: column;
+}
+.icon-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.icon-preview {
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: var(--shadow-1);
+}
+.icon-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.field-hint {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  line-height: 1.5;
 }
 .palette {
   display: flex;

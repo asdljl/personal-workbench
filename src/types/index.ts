@@ -20,8 +20,10 @@ export interface BaseEntity {
 
 export interface GameBusiness extends BaseEntity {
   name: string
-  /** 图标使用首字母 + 渐变色块，避免混用多种图标风格 */
+  /** 图标底色（首字母/图标 URL 都用它做兜底） */
   color: string
+  /** 自定义图标：在线图片地址，留空则用首字母色块 */
+  iconUrl: string | null
   description: string
   status: BusinessStatus
   archivedAt: string | null
@@ -132,6 +134,9 @@ export interface ReminderPreference {
   /** 是否在截止时间自动生成截止提醒 */
   autoDueReminder: boolean
   soundEnabled: boolean
+  /** 提醒触发时是否推送到自定义 Webhook */
+  webhookEnabled: boolean
+  webhookUrl: string
 }
 
 export interface Database {

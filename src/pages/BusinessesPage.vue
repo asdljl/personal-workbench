@@ -57,7 +57,8 @@ function metrics(b: GameBusiness) {
       >
         <div class="biz-top">
           <span class="biz-avatar" :style="{ background: `linear-gradient(140deg, ${biz.color}, ${biz.color}9c)` }">
-            {{ biz.name.slice(0, 1) }}
+            <img v-if="biz.iconUrl" :src="biz.iconUrl" alt="" class="biz-avatar-img" />
+            <template v-else>{{ biz.name.slice(0, 1) }}</template>
           </span>
           <div class="biz-head-text">
             <h3>{{ biz.name }}</h3>
@@ -140,6 +141,11 @@ function metrics(b: GameBusiness) {
 .biz-card:focus-visible {
   box-shadow: 0 0 0 3px rgba(67, 139, 255, 0.24), var(--shadow-2);
 }
+.biz-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .biz-top {
   display: flex;
   align-items: center;
@@ -149,6 +155,7 @@ function metrics(b: GameBusiness) {
   width: 46px;
   height: 46px;
   border-radius: 15px;
+  overflow: hidden;
   display: grid;
   place-items: center;
   color: #fff;

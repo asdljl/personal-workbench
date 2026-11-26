@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "个人工作台默认权限：核心能力 + 桌面通知 + SQLite 读写 + 自动更新 + 退出应用",
+  "description": "个人工作台默认权限：核心能力 + 桌面通知 + SQLite + 自动更新",
   "windows": [
     "main"
   ],

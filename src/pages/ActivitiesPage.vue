@@ -44,6 +44,15 @@ const filtered = computed(() => {
         if (f.businessId === '__none__' ? a.businessId !== null : a.businessId !== f.businessId) return false
       }
       if (keyword && !`${a.name} ${a.description}`.toLowerCase().includes(keyword)) return false
+      if (f.date) {
+        // 活动区间覆盖所选日期即算命中；没有起止时间的活动不参与日期筛选
+        if (!a.startAt && !a.endAt) return false
+        const dayStart = new Date(`${f.date}T00:00:00`).getTime()
+        const dayEnd = dayStart + 86400000 - 1
+        const start = a.startAt ? new Date(a.startAt).getTime() : 0
+        const end = a.endAt ? new Date(a.endAt).getTime() : Number.MAX_SAFE_INTEGER
+        if (end < dayStart || start > dayEnd) return false
+      }
       if (horizon) {
         const end = a.endAt ? new Date(a.endAt).getTime() : Number.MAX_SAFE_INTEGER
         const start = a.startAt ? new Date(a.startAt).getTime() : 0
@@ -58,16 +67,23 @@ const filtered = computed(() => {
     })
 })
 
+const dateLabel = computed(() => {
+  if (!filter.value.date) return ''
+  const d = new Date(`${filter.value.date}T00:00:00`)
+  return `${d.getMonth() + 1} 月 ${d.getDate()} 日`
+})
+
 const hasFilter = computed(
   () =>
     Boolean(filter.value.keyword) ||
     Boolean(filter.value.businessId) ||
     filter.value.status !== 'all' ||
-    filter.value.range !== 'all',
+    filter.value.range !== 'all' ||
+    Boolean(filter.value.date),
 )
 
 function clearFilter() {
-  nav.activityFilter = { keyword: '', businessId: null, status: 'all', range: 'all' }
+  nav.activityFilter = { keyword: '', businessId: null, status: 'all', range: 'all', date: null }
 }
 
 function confirmArchive() {
@@ -115,6 +131,12 @@ function attributeSummary(activity: Activity) {
         <button :class="{ active: filter.status === 'ended' }" @click="nav.activityFilter.status = 'ended'">已结束</button>
         <button :class="{ active: filter.status === 'archived' }" @click="nav.activityFilter.status = 'archived'">已归档</button>
       </div>
+
+      <button v-if="filter.date" class="date-chip" @click="nav.activityFilter.date = null">
+        <AppIcon name="calendar" :size="13" />
+        {{ dateLabel }}
+        <AppIcon name="close" :size="12" />
+      </button>
 
       <div class="filter-right">
         <select v-model="nav.activityFilter.businessId" class="select select-sm" aria-label="按业务筛选">
@@ -278,27 +300,45 @@ function attributeSummary(activity: Activity) {
 }
 .quick-seg {
   display: inline-flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: var(--r-pill);
-  background: rgba(255, 255, 255, 0.6);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgba(238, 242, 250, 0.9);
+  border: 1px solid var(--border-soft);
 }
 .quick-seg button {
   height: 30px;
-  padding: 0 12px;
-  border-radius: var(--r-pill);
+  padding: 0 13px;
+  border-radius: 10px;
   font-size: 12.5px;
   color: var(--text-secondary);
+  background: rgba(255, 255, 255, 0.75);
+  border: 1px solid transparent;
   transition: all 0.16s ease;
 }
 .quick-seg button:hover {
   color: var(--text-primary);
+  background: #fff;
+  border-color: var(--border-line);
 }
 .quick-seg button.active {
-  background: #fff;
-  color: var(--text-primary);
+  background: linear-gradient(135deg, #6aa2ff, #438bff);
+  color: #fff;
   font-weight: 600;
-  box-shadow: var(--shadow-1);
+  border-color: transparent;
+  box-shadow: 0 6px 14px rgba(67, 139, 255, 0.28);
+}
+.date-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 10px;
+  font-size: 12px;
+  color: #2f74e8;
+  background: var(--primary-soft);
+  border: 1px solid rgba(67, 139, 255, 0.24);
 }
 .filter-right {
   display: flex;

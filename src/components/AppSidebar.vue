@@ -73,14 +73,6 @@ const todayLabel = computed(() => {
         <span class="sep" />
         <span>{{ state.activities.filter((a) => a.status !== 'archived').length }} 个活动</span>
       </div>
-      <button class="user-card" title="个人工作台">
-        <div class="avatar">张</div>
-        <div class="user-meta">
-          <strong>张三</strong>
-          <span>个人工作台</span>
-        </div>
-        <AppIcon name="chevronRight" :size="15" class="user-arrow" />
-      </button>
     </div>
   </aside>
 </template>

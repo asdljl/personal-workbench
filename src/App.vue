@@ -15,7 +15,7 @@ import TaskDrawer from './drawers/TaskDrawer.vue'
 import BusinessDrawer from './drawers/BusinessDrawer.vue'
 import TemplateDrawer from './drawers/TemplateDrawer.vue'
 import DefinitionDrawer from './drawers/DefinitionDrawer.vue'
-import { nav } from './composables/useNavigation'
+import { nav, newTask } from './composables/useNavigation'
 import { reminderBuckets, state, tickReminders, unreadNotifications } from './store/workspace'
 import { notificationPermission, refreshPermission, sendDesktopNotification } from './composables/useNotifications'
 import { checkForUpdate, loadCurrentVersion, updateState } from './composables/useUpdater'
@@ -103,6 +103,13 @@ onMounted(async () => {
 
   // 关闭窗口的行为偏好要在原生事件前同步给 Rust
   void initWindowBehavior()
+
+  // 全局快捷键 Ctrl+Alt+N：Rust 唤起窗口后发事件，这里直接开新建任务抽屉
+  if (desktopRuntime) {
+    void import('@tauri-apps/api/event')
+      .then(({ listen }) => listen('app://quick-add-task', () => newTask()))
+      .catch((err) => console.warn('[shortcut] 监听失败', err))
+  }
 
   // 启动后静默检查一次更新：只有发现新版本才提示，网络失败不打扰
   void loadCurrentVersion()

@@ -18,6 +18,7 @@ import type {
   TaskTemplate,
 } from '../types'
 import { createEmptyDatabase, initDatabase, persistDatabase, resetDatabase } from '../data/db'
+import { postWebhook } from '../data/webhook'
 import { addDays, dateKey, endOfDay, inRange, startOfDay } from '../utils/date'
 
 const db = reactive<Database>(createEmptyDatabase())
@@ -387,6 +388,7 @@ export function searchAll(keyword: string): SearchResult[] {
 export interface BusinessInput {
   name: string
   color: string
+  iconUrl?: string | null
   description: string
 }
 
@@ -395,6 +397,7 @@ export function createBusiness(input: BusinessInput): GameBusiness {
     id: uid('biz'),
     name: input.name.trim(),
     color: input.color,
+    iconUrl: input.iconUrl?.trim() || null,
     description: input.description.trim(),
     status: 'active',
     archivedAt: null,
@@ -410,6 +413,7 @@ export function updateBusiness(id: string, input: BusinessInput) {
   if (!item) return
   item.name = input.name.trim()
   item.color = input.color
+  item.iconUrl = input.iconUrl?.trim() || null
   item.description = input.description.trim()
   item.updatedAt = stamp()
 }
@@ -1035,6 +1039,20 @@ export function tickReminders(notify?: (title: string, body: string) => void) {
     const body = `「${task.name}」${reminder.type === 'start' ? '已到开始时间' : '已到提醒时间'}`
     pushNotification(reminder, title, body)
     notify?.(title, body)
+
+    // 提醒触发时按偏好推送到 Webhook（失败只记日志，不阻塞提醒本身）
+    if (db.preferences.webhookEnabled && db.preferences.webhookUrl.trim()) {
+      const activity = activityById(task.activityId)
+      void postWebhook(db.preferences.webhookUrl, {
+        event: 'reminder.triggered',
+        sentAt: stamp(),
+        app: { name: '个人工作台', version: '0.1.6' },
+        task: { id: task.id, name: task.name, dueAt: task.dueAt, status: task.status },
+        activity: activity ? { id: activity.id, name: activity.name } : null,
+        reminder: { id: reminder.id, type: reminder.type, remindAt: reminder.remindAt },
+        message: `${title}：${body}`,
+      }).catch((err) => console.warn('[webhook] 推送失败', err))
+    }
   }
 
   return changed

@@ -28,6 +28,8 @@ export interface ActivityFilterState {
   businessId: string | null
   status: ActivityStatus | 'all'
   range: 'all' | '7d' | '30d' | '90d'
+  /** 只看某一天（YYYY-MM-DD），由首页日历点击带入 */
+  date: string | null
 }
 
 export const nav = reactive({
@@ -46,6 +48,7 @@ export const nav = reactive({
     businessId: null,
     status: 'all',
     range: 'all',
+    date: null,
   } as ActivityFilterState,
   reminderTab: 'today' as 'today' | 'upcoming' | 'overdue' | 'history',
   businessDetailId: null as string | null,
@@ -61,7 +64,14 @@ export function goTasks(patch: Partial<TaskFilterState> = {}) {
 }
 
 export function goActivities(patch: Partial<ActivityFilterState> = {}) {
-  nav.activityFilter = { keyword: '', businessId: null, status: 'all', range: 'all', ...patch }
+  nav.activityFilter = {
+    keyword: '',
+    businessId: null,
+    status: 'all',
+    range: 'all',
+    date: null,
+    ...patch,
+  }
   nav.page = 'activities'
 }
 

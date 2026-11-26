@@ -16,6 +16,7 @@ import {
 import { exportDatabase, flushDatabase, importDatabase, resetDatabase, storageInfo } from '../data/db'
 import { isTauriRuntime } from '../data/sqlite'
 import { closeBehavior, setCloseBehavior } from '../composables/useWindowBehavior'
+import { buildTestPayload, postWebhook } from '../data/webhook'
 import {
   disable as disableAutostart,
   enable as enableAutostart,
@@ -134,6 +135,42 @@ async function askPermission() {
   if (result === 'granted') toastSuccess('桌面通知已开启')
   else if (result === 'denied') toastWarning('通知权限被拒绝', '可在系统设置中重新允许')
   else toastWarning('当前环境无法申请通知权限')
+}
+
+/* ---- Webhook ---- */
+const webhookDraft = ref(state.preferences.webhookUrl)
+const webhookTesting = ref(false)
+
+async function toggleWebhook(next: boolean) {
+  if (next && !webhookDraft.value.trim()) {
+    toastWarning('请先填写 Webhook 地址')
+    return
+  }
+  setPreferences({ webhookEnabled: next, webhookUrl: webhookDraft.value.trim() })
+  toastSuccess(next ? '已开启 Webhook 推送' : '已关闭 Webhook 推送')
+}
+
+function saveWebhookUrl() {
+  const url = webhookDraft.value.trim()
+  if (url !== state.preferences.webhookUrl) setPreferences({ webhookUrl: url })
+}
+
+async function testWebhook() {
+  const url = webhookDraft.value.trim()
+  if (!url) {
+    toastWarning('请先填写 Webhook 地址')
+    return
+  }
+  webhookTesting.value = true
+  try {
+    await postWebhook(url, buildTestPayload())
+    saveWebhookUrl()
+    toastSuccess('测试消息已发送', '对方返回 2xx 才算成功')
+  } catch (err) {
+    toastError('发送失败', err instanceof Error ? err.message : '未知错误')
+  } finally {
+    webhookTesting.value = false
+  }
 }
 
 /* ---- 启动与关闭 ---- */
@@ -641,6 +678,32 @@ function scopeLabel(tpl: { scope: string; businessId: string | null }) {
                 <option value="tray">最小化到托盘</option>
                 <option value="quit">直接退出</option>
               </select>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <strong>Webhook 推送</strong>
+                <span>提醒触发时 POST 一条 JSON 到你填写的地址，可对接企业微信 / 飞书 / Slack 的中转服务。</span>
+              </div>
+              <input
+                type="checkbox"
+                class="switch"
+                :checked="state.preferences.webhookEnabled"
+                @change="toggleWebhook(($event.target as HTMLInputElement).checked)"
+              />
+            </div>
+            <div class="webhook-box">
+              <input
+                v-model="webhookDraft"
+                class="input"
+                :class="{ 'is-off': !state.preferences.webhookEnabled }"
+                placeholder="https://example.com/hooks/workbench"
+                aria-label="Webhook 地址"
+                @blur="saveWebhookUrl"
+              />
+              <button class="btn btn-ghost btn-sm" :disabled="webhookTesting" @click="testWebhook">
+                {{ webhookTesting ? '发送中…' : '发送测试' }}
+              </button>
             </div>
 
             <div class="setting-row">
@@ -1277,6 +1340,21 @@ function scopeLabel(tpl: { scope: string; businessId: string | null }) {
   line-height: 1.75;
   color: var(--text-primary);
   white-space: pre-wrap;
+}
+
+.webhook-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 0 4px;
+}
+.webhook-box .input.is-off {
+  opacity: 0.65;
+}
+.webhook-box .input {
+  flex: 1;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
 }
 
 .storage-card {

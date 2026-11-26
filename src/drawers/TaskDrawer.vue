@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import GlassDrawer from '../components/GlassDrawer.vue'
 import AppIcon from '../components/AppIcon.vue'
 import StatusPill from '../components/StatusPill.vue'
@@ -40,6 +40,13 @@ const props = defineProps<{
 }>()
 
 const view = ref(props.mode)
+const nameInput = ref<HTMLInputElement | null>(null)
+
+// 新建任务（含 Ctrl+Alt+N 快捷唤起）时自动聚焦名称，少点一次
+onMounted(() => {
+  if (props.mode !== 'create') return
+  void nextTick(() => nameInput.value?.focus())
+})
 const showDiscard = ref(false)
 const showDelay = ref(false)
 const submitting = ref(false)
@@ -282,7 +289,13 @@ const businessName = computed(() => {
     <div v-if="view !== 'view'" class="form-body">
       <div class="field">
         <label class="field-label">任务名称 <span class="req">*</span></label>
-        <input v-model="form.name" class="input" :class="{ invalid: errors.name }" placeholder="例如：完成活动页开发" />
+        <input
+          ref="nameInput"
+          v-model="form.name"
+          class="input"
+          :class="{ invalid: errors.name }"
+          placeholder="例如：完成活动页开发"
+        />
         <span v-if="errors.name" class="field-error">{{ errors.name }}</span>
       </div>
 
