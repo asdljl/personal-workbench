@@ -1,0 +1,1058 @@
+import { computed, reactive, ref, watch } from 'vue'
+import type {
+  Activity,
+  ActivityStatus,
+  ActivityTask,
+  AppNotification,
+  AttributeDefinition,
+  AttributeTemplate,
+  BusinessStatus,
+  Database,
+  GameBusiness,
+  ReminderDraft,
+  ReminderPreference,
+  ReminderStatus,
+  ReminderType,
+  TaskReminder,
+  TaskStatus,
+  TaskTemplate,
+} from '../types'
+import { createEmptyDatabase, initDatabase, persistDatabase, resetDatabase } from '../data/db'
+import { addDays, dateKey, endOfDay, inRange, startOfDay } from '../utils/date'
+
+const db = reactive<Database>(createEmptyDatabase())
+
+/** 数据是否已从 SQLite（或预览环境的本地存储）加载完成 */
+export const databaseReady = ref(false)
+
+/** 启动引导：先读库再挂载界面，保证首屏统计就是真实数据 */
+export async function initWorkspace(): Promise<Database> {
+  const loaded = await initDatabase()
+  Object.assign(db, loaded)
+  databaseReady.value = true
+  return db
+}
+
+/** 用户主动载入示例数据（空库首次使用时的引导入口，不会自动执行） */
+export async function loadExampleData(): Promise<Database> {
+  const seed = await resetDatabase()
+  Object.assign(db, seed)
+  return db
+}
+
+watch(db, (value) => persistDatabase(value as Database), { deep: true })
+
+const uid = (prefix: string) =>
+  `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
+
+const stamp = () => new Date().toISOString()
+
+/* ------------------------------------------------------------------ *
+ * 基础查询
+ * ------------------------------------------------------------------ */
+
+export const state = db
+
+export const activeBusinesses = computed(() =>
+  db.businesses.filter((b) => b.status === 'active').sort((a, b) => a.name.localeCompare(b.name, 'zh')),
+)
+
+export const allBusinesses = computed(() =>
+  [...db.businesses].sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'active' ? -1 : 1
+    return a.name.localeCompare(b.name, 'zh')
+  }),
+)
+
+export const visibleActivities = computed(() => db.activities.filter((a) => a.status !== 'archived'))
+
+export function businessById(id: string | null | undefined): GameBusiness | undefined {
+  return id ? db.businesses.find((b) => b.id === id) : undefined
+}
+
+export function activityById(id: string | null | undefined): Activity | undefined {
+  return id ? db.activities.find((a) => a.id === id) : undefined
+}
+
+export function taskById(id: string | null | undefined): ActivityTask | undefined {
+  return id ? db.tasks.find((t) => t.id === id) : undefined
+}
+
+export function tasksOfActivity(activityId: string): ActivityTask[] {
+  return db.tasks.filter((t) => t.activityId === activityId && !t.archivedAt)
+}
+
+export function remindersOfTask(taskId: string): TaskReminder[] {
+  return db.reminders
+    .filter((r) => r.taskId === taskId)
+    .sort((a, b) => new Date(a.remindAt).getTime() - new Date(b.remindAt).getTime())
+}
+
+export function logsOfTask(taskId: string): typeof db.logs {
+  return db.logs
+    .filter((l) => l.taskId === taskId)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+}
+
+export function attributeValuesOf(activityId: string) {
+  return db.activityAttributeValues.filter((v) => v.activityId === activityId)
+}
+
+export function definitionsOfTemplate(templateId: string | null): AttributeDefinition[] {
+  if (!templateId) return []
+  const tpl = db.attributeTemplates.find((t) => t.id === templateId)
+  if (!tpl) return []
+  return tpl.definitionIds
+    .map((id) => db.attributeDefinitions.find((d) => d.id === id))
+    .filter((d): d is AttributeDefinition => Boolean(d))
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, 'zh'))
+}
+
+export function templatesForBusiness(businessId: string | null): TaskTemplate[] {
+  return db.taskTemplates.filter(
+    (t) =>
+      t.status === 'active' &&
+      (t.scope === 'global' || (businessId ? t.businessId === businessId : false)),
+  )
+}
+
+/* ------------------------------------------------------------------ *
+ * 状态推导
+ * ------------------------------------------------------------------ */
+
+export function isOverdue(task: ActivityTask): boolean {
+  if (task.status === 'done' || task.status === 'cancelled') return false
+  return Boolean(task.dueAt && new Date(task.dueAt).getTime() < Date.now())
+}
+
+export type DisplayStatus = TaskStatus | 'overdue'
+
+export function displayStatus(task: ActivityTask): DisplayStatus {
+  return isOverdue(task) ? 'overdue' : task.status
+}
+
+export const TASK_STATUS_LABEL: Record<DisplayStatus, string> = {
+  todo: '待开始',
+  doing: '进行中',
+  done: '已完成',
+  cancelled: '已取消',
+  overdue: '已逾期',
+}
+
+export const ACTIVITY_STATUS_LABEL: Record<ActivityStatus, string> = {
+  planning: '筹备中',
+  ongoing: '进行中',
+  ended: '已结束',
+  archived: '已归档',
+  cancelled: '已取消',
+}
+
+export function activityState(activity: Activity): ActivityStatus {
+  if (activity.status === 'archived' || activity.status === 'cancelled') return activity.status
+  const now = new Date()
+  if (activity.startAt && now.getTime() < new Date(activity.startAt).getTime()) return 'planning'
+  if (activity.endAt && now.getTime() > new Date(activity.endAt).getTime()) return 'ended'
+  if (!activity.startAt && !activity.endAt) return 'planning'
+  return 'ongoing'
+}
+
+export function nextReminder(taskId: string): TaskReminder | undefined {
+  const now = Date.now()
+  return remindersOfTask(taskId)
+    .filter((r) => r.status === 'pending' && new Date(r.remindAt).getTime() >= now)
+    .sort((a, b) => new Date(a.remindAt).getTime() - new Date(b.remindAt).getTime())[0]
+}
+
+export function activityProgress(activityId: string) {
+  const tasks = tasksOfActivity(activityId).filter((t) => t.status !== 'cancelled')
+  const done = tasks.filter((t) => t.status === 'done').length
+  const total = tasks.length
+  return { done, total, percent: total === 0 ? 0 : Math.round((done / total) * 100) }
+}
+
+/* ------------------------------------------------------------------ *
+ * 统计（首页指标口径见 PRD 第 9 节）
+ * ------------------------------------------------------------------ */
+
+export const stats = computed(() => {
+  const now = new Date()
+  const tasks = db.tasks.filter((t) => !t.archivedAt)
+  const pending = tasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled')
+  const todayDue = pending.filter((t) => t.dueAt && dateKey(t.dueAt) === dateKey(now))
+  const todayStart = pending.filter((t) => t.startAt && dateKey(t.startAt) === dateKey(now))
+  const todayTodo = Array.from(new Set([...todayDue, ...todayStart]))
+
+  const overdue = pending.filter((t) => isOverdue(t))
+
+  const ongoingActivities = db.activities.filter(
+    (a) => a.status !== 'archived' && a.status !== 'cancelled' && inRange(now, a.startAt, a.endAt),
+  )
+
+  const periodStart = addDays(startOfDay(now), -6)
+  const periodTasks = tasks.filter((t) => {
+    if (t.status === 'cancelled') return false
+    const ref = t.dueAt ?? t.createdAt
+    return new Date(ref).getTime() >= periodStart.getTime()
+  })
+  const periodDone = periodTasks.filter((t) => t.status === 'done')
+  const rate = periodTasks.length === 0 ? 0 : Math.round((periodDone.length / periodTasks.length) * 100)
+
+  return {
+    businesses: activeBusinesses.value.length,
+    activities: db.activities.filter((a) => a.status !== 'archived').length,
+    ongoing: ongoingActivities.length,
+    pending: pending.length,
+    todayTodo: todayTodo.length,
+    overdue: overdue.length,
+    completionRate: rate,
+    periodDone: periodDone.length,
+    periodTotal: periodTasks.length,
+  }
+})
+
+/** 近 7 天新增 / 完成任务趋势 */
+export const weekTrend = computed(() => {
+  const days: { label: string; created: number; done: number; date: Date }[] = []
+  for (let i = 6; i >= 0; i--) {
+    const d = startOfDay(addDays(new Date(), -i))
+    const next = endOfDay(d)
+    const inDay = (iso: string | null) => {
+      if (!iso) return false
+      const t = new Date(iso).getTime()
+      return t >= d.getTime() && t <= next.getTime()
+    }
+    days.push({
+      label: ['日', '一', '二', '三', '四', '五', '六'][d.getDay()],
+      created: db.tasks.filter((t) => inDay(t.createdAt)).length,
+      done: db.tasks.filter((t) => t.completedAt && inDay(t.completedAt)).length,
+      date: d,
+    })
+  }
+  return days
+})
+
+export const todayTaskList = computed(() => {
+  const today = dateKey(new Date())
+  return db.tasks
+    .filter(
+      (t) =>
+        !t.archivedAt &&
+        t.status !== 'done' &&
+        t.status !== 'cancelled' &&
+        ((t.dueAt && dateKey(t.dueAt) === today) || (t.startAt && dateKey(t.startAt) === today)),
+    )
+    .sort((a, b) => {
+      const at = a.dueAt ? new Date(a.dueAt).getTime() : Number.MAX_SAFE_INTEGER
+      const bt = b.dueAt ? new Date(b.dueAt).getTime() : Number.MAX_SAFE_INTEGER
+      return at - bt
+    })
+})
+
+export const upcomingActivities = computed(() =>
+  db.activities
+    .filter(
+      (a) =>
+        a.status !== 'archived' &&
+        a.status !== 'cancelled' &&
+        (!a.endAt || new Date(a.endAt).getTime() >= Date.now()),
+    )
+    .sort((a, b) => {
+      const at = a.startAt ? new Date(a.startAt).getTime() : Number.MAX_SAFE_INTEGER
+      const bt = b.startAt ? new Date(b.startAt).getTime() : Number.MAX_SAFE_INTEGER
+      return at - bt
+    })
+    .slice(0, 3),
+)
+
+/* ------------------------------------------------------------------ *
+ * 提醒中心分组
+ * ------------------------------------------------------------------ */
+
+export type ReminderBucket = 'today' | 'upcoming' | 'overdue' | 'history'
+
+export interface ReminderRow {
+  reminder: TaskReminder
+  task: ActivityTask
+  activity?: Activity
+  overdue: boolean
+}
+
+function reminderRows(filterFn: (row: ReminderRow) => boolean): ReminderRow[] {
+  return db.reminders
+    .map((reminder) => {
+      const task = taskById(reminder.taskId)
+      if (!task) return null
+      const activity = activityById(task.activityId)
+      return {
+        reminder,
+        task,
+        activity,
+        overdue: isOverdue(task),
+      } as ReminderRow
+    })
+    .filter((row): row is ReminderRow => Boolean(row))
+    .filter(filterFn)
+    .sort((a, b) => new Date(a.reminder.remindAt).getTime() - new Date(b.reminder.remindAt).getTime())
+}
+
+export const reminderBuckets = computed(() => {
+  const now = new Date()
+  const today = dateKey(now)
+  const windowEnd = addDays(now, db.preferences.upcomingWindowHours / 24)
+
+  const todayRows = reminderRows(
+    (r) =>
+      r.reminder.status !== 'cancelled' &&
+      r.reminder.status !== 'handled' &&
+      dateKey(r.reminder.remindAt) === today,
+  )
+  const upcomingRows = reminderRows(
+    (r) =>
+      r.reminder.status === 'pending' &&
+      new Date(r.reminder.remindAt).getTime() > endOfDay(now).getTime() &&
+      new Date(r.reminder.remindAt).getTime() <= windowEnd.getTime(),
+  )
+  const overdueRows = reminderRows(
+    (r) =>
+      r.reminder.status !== 'cancelled' &&
+      r.reminder.status !== 'handled' &&
+      new Date(r.reminder.remindAt).getTime() < startOfDay(now).getTime(),
+  )
+  const historyRows = reminderRows(
+    (r) => r.reminder.status === 'handled' || r.reminder.status === 'cancelled',
+  )
+
+  return {
+    today: todayRows,
+    upcoming: upcomingRows,
+    overdue: overdueRows,
+    history: historyRows.reverse(),
+  }
+})
+
+export const unreadNotifications = computed(
+  () => db.notifications.filter((n) => n.status === 'unread').length,
+)
+
+/* ------------------------------------------------------------------ *
+ * 全局搜索
+ * ------------------------------------------------------------------ */
+
+export interface SearchResult {
+  type: '业务' | '活动' | '任务'
+  id: string
+  title: string
+  subtitle: string
+}
+
+export function searchAll(keyword: string): SearchResult[] {
+  const q = keyword.trim().toLowerCase()
+  if (!q) return []
+  const hit = (text: string | null | undefined) => (text ?? '').toLowerCase().includes(q)
+  const results: SearchResult[] = []
+
+  db.businesses
+    .filter((b) => hit(b.name) || hit(b.description))
+    .forEach((b) =>
+      results.push({ type: '业务', id: b.id, title: b.name, subtitle: b.description || '游戏业务' }),
+    )
+  db.activities
+    .filter((a) => hit(a.name) || hit(a.description))
+    .forEach((a) =>
+      results.push({
+        type: '活动',
+        id: a.id,
+        title: a.name,
+        subtitle: businessById(a.businessId)?.name ?? '未归属业务',
+      }),
+    )
+  db.tasks
+    .filter((t) => !t.archivedAt && (hit(t.name) || hit(t.description)))
+    .forEach((t) =>
+      results.push({
+        type: '任务',
+        id: t.id,
+        title: t.name,
+        subtitle: activityById(t.activityId)?.name ?? '未知活动',
+      }),
+    )
+
+  return results.slice(0, 12)
+}
+
+/* ------------------------------------------------------------------ *
+ * 写操作：游戏业务
+ * ------------------------------------------------------------------ */
+
+export interface BusinessInput {
+  name: string
+  color: string
+  description: string
+}
+
+export function createBusiness(input: BusinessInput): GameBusiness {
+  const item: GameBusiness = {
+    id: uid('biz'),
+    name: input.name.trim(),
+    color: input.color,
+    description: input.description.trim(),
+    status: 'active',
+    archivedAt: null,
+    createdAt: stamp(),
+    updatedAt: stamp(),
+  }
+  db.businesses.unshift(item)
+  return item
+}
+
+export function updateBusiness(id: string, input: BusinessInput) {
+  const item = businessById(id)
+  if (!item) return
+  item.name = input.name.trim()
+  item.color = input.color
+  item.description = input.description.trim()
+  item.updatedAt = stamp()
+}
+
+export function setBusinessStatus(id: string, status: BusinessStatus) {
+  const item = businessById(id)
+  if (!item) return
+  item.status = status
+  item.archivedAt = status === 'archived' ? stamp() : null
+  item.updatedAt = stamp()
+}
+
+/* ------------------------------------------------------------------ *
+ * 写操作：活动
+ * ------------------------------------------------------------------ */
+
+export interface ActivityInput {
+  name: string
+  businessId: string | null
+  description: string
+  startAt: string | null
+  endAt: string | null
+  status: ActivityStatus
+  attributeTemplateId: string | null
+}
+
+export interface TaskGenerationSelection {
+  templateId: string
+  itemIds: string[]
+}
+
+export interface ActivityCreatePayload {
+  activity: ActivityInput
+  attributeValues: Record<string, string | number | string[] | null>
+  selections: TaskGenerationSelection[]
+}
+
+function offsetDate(base: Date, offsetDays: number | null, time: string | null): string | null {
+  if (offsetDays === null && !time) return null
+  const target = addDays(base, offsetDays ?? 0)
+  if (time) {
+    const [h, m] = time.split(':').map(Number)
+    target.setHours(h || 0, m || 0, 0, 0)
+  }
+  return target.toISOString()
+}
+
+function addLog(taskId: string, actionType: typeof db.logs[number]['actionType'], content: string) {
+  db.logs.unshift({ id: uid('log'), taskId, actionType, content, createdAt: stamp(), updatedAt: stamp() })
+}
+
+function createReminder(taskId: string, remindAt: string, type: ReminderType): TaskReminder {
+  const item: TaskReminder = {
+    id: uid('rem'),
+    taskId,
+    remindAt,
+    type,
+    status: new Date(remindAt).getTime() <= Date.now() ? 'triggered' : 'pending',
+    triggeredAt: new Date(remindAt).getTime() <= Date.now() ? remindAt : null,
+    handledAt: null,
+    createdAt: stamp(),
+    updatedAt: stamp(),
+  }
+  db.reminders.push(item)
+  return item
+}
+
+/** 自动补开始/截止提醒（同一时间点去重） */
+function autoReminders(task: ActivityTask) {
+  const existing = remindersOfTask(task.id).map((r) => new Date(r.remindAt).getTime())
+  const prefs = db.preferences
+  if (prefs.autoStartReminder && task.startAt && !existing.includes(new Date(task.startAt).getTime())) {
+    createReminder(task.id, task.startAt, 'start')
+  }
+  if (prefs.autoDueReminder && task.dueAt && !existing.includes(new Date(task.dueAt).getTime())) {
+    createReminder(task.id, task.dueAt, 'due')
+  }
+}
+
+export function createActivity(payload: ActivityCreatePayload): Activity {
+  const { activity, attributeValues, selections } = payload
+  const item: Activity = {
+    id: uid('act'),
+    businessId: activity.businessId,
+    name: activity.name.trim(),
+    description: activity.description.trim(),
+    startAt: activity.startAt,
+    endAt: activity.endAt,
+    status: activity.status,
+    attributeTemplateId: activity.attributeTemplateId,
+    archivedAt: null,
+    createdAt: stamp(),
+    updatedAt: stamp(),
+  }
+  db.activities.unshift(item)
+
+  // 属性值
+  for (const [definitionId, value] of Object.entries(attributeValues)) {
+    if (value === null || value === '' || (Array.isArray(value) && value.length === 0)) continue
+    db.activityAttributeValues.push({
+      id: uid('aav'),
+      activityId: item.id,
+      definitionId,
+      value,
+      createdAt: stamp(),
+      updatedAt: stamp(),
+    })
+  }
+
+  // 从模板批量生成独立任务
+  const base = activity.startAt ? new Date(activity.startAt) : new Date()
+  for (const selection of selections) {
+    const template = db.taskTemplates.find((t) => t.id === selection.templateId)
+    if (!template) continue
+    for (const itemId of selection.itemIds) {
+      const tplItem = template.items.find((i) => i.id === itemId)
+      if (!tplItem) continue
+      const task: ActivityTask = {
+        id: uid('task'),
+        activityId: item.id,
+        name: tplItem.name,
+        description: tplItem.description,
+        status: 'todo',
+        startAt: offsetDate(base, tplItem.startOffsetDays, tplItem.startTime),
+        dueAt: offsetDate(base, tplItem.dueOffsetDays, tplItem.dueTime),
+        completedAt: null,
+        notes: '',
+        sourceTemplateId: template.id,
+        sourceTemplateItemId: tplItem.id,
+        archivedAt: null,
+        createdAt: stamp(),
+        updatedAt: stamp(),
+      }
+      db.tasks.push(task)
+      addLog(task.id, 'create', `由模板「${template.name}」生成`)
+      autoReminders(task)
+    }
+  }
+
+  return item
+}
+
+export function updateActivity(id: string, activity: ActivityInput) {
+  const item = activityById(id)
+  if (!item) return
+  Object.assign(item, {
+    name: activity.name.trim(),
+    businessId: activity.businessId,
+    description: activity.description.trim(),
+    startAt: activity.startAt,
+    endAt: activity.endAt,
+    status: activity.status,
+    attributeTemplateId: activity.attributeTemplateId,
+    updatedAt: stamp(),
+  })
+}
+
+export function setActivityAttributeValues(
+  activityId: string,
+  values: Record<string, string | number | string[] | null>,
+) {
+  db.activityAttributeValues = db.activityAttributeValues.filter((v) => v.activityId !== activityId)
+  for (const [definitionId, value] of Object.entries(values)) {
+    if (value === null || value === '' || (Array.isArray(value) && value.length === 0)) continue
+    db.activityAttributeValues.push({
+      id: uid('aav'),
+      activityId,
+      definitionId,
+      value,
+      createdAt: stamp(),
+      updatedAt: stamp(),
+    })
+  }
+}
+
+export function setActivityStatus(id: string, status: ActivityStatus) {
+  const item = activityById(id)
+  if (!item) return
+  item.status = status
+  item.archivedAt = status === 'archived' ? stamp() : null
+  item.updatedAt = stamp()
+}
+
+/* ------------------------------------------------------------------ *
+ * 写操作：活动任务
+ * ------------------------------------------------------------------ */
+
+export interface TaskInput {
+  activityId: string
+  name: string
+  description: string
+  startAt: string | null
+  dueAt: string | null
+  notes: string
+  status: TaskStatus
+  reminders: ReminderDraft[]
+}
+
+export function createTask(input: TaskInput): ActivityTask {
+  const task: ActivityTask = {
+    id: uid('task'),
+    activityId: input.activityId,
+    name: input.name.trim(),
+    description: input.description.trim(),
+    status: input.status,
+    startAt: input.startAt,
+    dueAt: input.dueAt,
+    completedAt: input.status === 'done' ? stamp() : null,
+    notes: input.notes.trim(),
+    sourceTemplateId: null,
+    sourceTemplateItemId: null,
+    archivedAt: null,
+    createdAt: stamp(),
+    updatedAt: stamp(),
+  }
+  db.tasks.unshift(task)
+  addLog(task.id, 'create', '手动创建任务')
+  syncReminders(task, input.reminders, true)
+  return task
+}
+
+export function updateTask(id: string, input: TaskInput) {
+  const task = taskById(id)
+  if (!task) return
+  const changes: string[] = []
+  if (task.name !== input.name.trim()) changes.push(`名称：${task.name} → ${input.name.trim()}`)
+  if (task.dueAt !== input.dueAt) changes.push('截止时间已更新')
+  if (task.status !== input.status) changes.push(`状态：${TASK_STATUS_LABEL[task.status]} → ${TASK_STATUS_LABEL[input.status]}`)
+
+  task.name = input.name.trim()
+  task.activityId = input.activityId
+  task.description = input.description.trim()
+  task.startAt = input.startAt
+  task.dueAt = input.dueAt
+  task.notes = input.notes.trim()
+  task.status = input.status
+  task.completedAt = input.status === 'done' ? task.completedAt ?? stamp() : null
+  task.updatedAt = stamp()
+  syncReminders(task, input.reminders, true)
+  if (changes.length) addLog(task.id, 'update', changes.join('；'))
+}
+
+export function syncReminders(task: ActivityTask, drafts: ReminderDraft[], autoFill: boolean) {
+  const keep = new Set(drafts.map((d) => d.id))
+  // 删除被移除的待触发提醒，保留已触发的历史记录
+  db.reminders = db.reminders.filter((r) => r.taskId !== task.id || keep.has(r.id) || r.status !== 'pending')
+
+  for (const draft of drafts) {
+    const existing = db.reminders.find((r) => r.id === draft.id)
+    if (existing) {
+      existing.remindAt = draft.remindAt
+      existing.type = draft.type
+      existing.updatedAt = stamp()
+    } else {
+      const created = createReminder(task.id, draft.remindAt, draft.type)
+      created.id = draft.id
+    }
+  }
+
+  if (autoFill) autoReminders({ ...task, startAt: task.startAt, dueAt: task.dueAt, id: task.id })
+
+  // 去重：同一任务同一时间点只保留一条
+  const seen = new Set<string>()
+  db.reminders = db.reminders.filter((r) => {
+    if (r.taskId !== task.id) return true
+    const key = `${new Date(r.remindAt).getTime()}`
+    if (seen.has(key)) return false
+    seen.add(key)
+    return true
+  })
+
+  // 已完成/已取消任务：未触发提醒失效
+  if (task.status === 'done' || task.status === 'cancelled') {
+    db.reminders
+      .filter((r) => r.taskId === task.id && r.status === 'pending')
+      .forEach((r) => {
+        r.status = 'cancelled'
+        r.updatedAt = stamp()
+      })
+  }
+}
+
+export function setTaskStatus(id: string, status: TaskStatus, reason?: string) {
+  const task = taskById(id)
+  if (!task) return
+  const previous = task.status
+  task.status = status
+  task.updatedAt = stamp()
+
+  // 完成与取消都意味着任务不再需要提醒：未触发的立即失效，已触发的保留为历史
+  if (status === 'done' || status === 'cancelled') {
+    db.reminders
+      .filter((r) => r.taskId === id && r.status === 'pending')
+      .forEach((r) => {
+        r.status = 'cancelled'
+        r.updatedAt = stamp()
+      })
+  }
+  task.completedAt = status === 'done' ? stamp() : null
+  addLog(
+    id,
+    'status',
+    reason
+      ? `状态变更：${TASK_STATUS_LABEL[previous]} → ${TASK_STATUS_LABEL[status]}（${reason}）`
+      : `状态变更：${TASK_STATUS_LABEL[previous]} → ${TASK_STATUS_LABEL[status]}`,
+  )
+}
+
+export function delayTask(id: string, newDueAt: string, reshiftReminders: boolean) {
+  const task = taskById(id)
+  if (!task) return
+  const old = task.dueAt
+  task.dueAt = newDueAt
+  task.updatedAt = stamp()
+  const local = (iso: string) =>
+    new Date(iso).toLocaleString('zh-CN', {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    })
+  addLog(id, 'delay', `截止时间：${old ? local(old) : '未设置'} → ${local(newDueAt)}`)
+
+  if (reshiftReminders) {
+    const oldDue = old ? new Date(old).getTime() : null
+    const newDue = new Date(newDueAt).getTime()
+    const delta = oldDue ? newDue - oldDue : 0
+    db.reminders
+      .filter((r) => r.taskId === id && r.status === 'pending')
+      .forEach((r) => {
+        const t = new Date(r.remindAt).getTime()
+        if (oldDue && t === oldDue) {
+          r.remindAt = new Date(newDue).toISOString()
+        } else if (oldDue && delta !== 0 && t > Date.now()) {
+          r.remindAt = new Date(t + delta).toISOString()
+        }
+        r.updatedAt = stamp()
+      })
+  }
+}
+
+export function addTaskNote(id: string, note: string) {
+  const task = taskById(id)
+  if (!task) return
+  const text = note.trim()
+  if (!text) return
+  task.notes = task.notes ? `${task.notes}\n${text}` : text
+  task.updatedAt = stamp()
+  addLog(id, 'note', text)
+}
+
+/* ------------------------------------------------------------------ *
+ * 写操作：任务模板
+ * ------------------------------------------------------------------ */
+
+export interface TemplateItemInput {
+  id?: string
+  name: string
+  description: string
+  startOffsetDays: number | null
+  startTime: string | null
+  dueOffsetDays: number | null
+  dueTime: string | null
+  sortOrder?: number
+}
+
+export interface TemplateInput {
+  name: string
+  scope: 'global' | 'business'
+  businessId: string | null
+  description: string
+  status: 'active' | 'disabled'
+  items: TemplateItemInput[]
+}
+
+export function saveTaskTemplate(id: string | null, input: TemplateInput): TaskTemplate {
+  if (id) {
+    const tpl = db.taskTemplates.find((t) => t.id === id)!
+    tpl.name = input.name.trim()
+    tpl.scope = input.scope
+    tpl.businessId = input.scope === 'business' ? input.businessId : null
+    tpl.description = input.description.trim()
+    tpl.status = input.status
+    tpl.updatedAt = stamp()
+    const existing = new Map(tpl.items.map((i) => [i.id, i]))
+    tpl.items = input.items.map((item, index) => {
+      const prev = item.id ? existing.get(item.id) : undefined
+      return {
+        id: prev?.id ?? item.id ?? uid('tti'),
+        name: item.name,
+        description: item.description,
+        startOffsetDays: item.startOffsetDays,
+        startTime: item.startTime,
+        dueOffsetDays: item.dueOffsetDays,
+        dueTime: item.dueTime,
+        sortOrder: index + 1,
+        createdAt: prev?.createdAt ?? stamp(),
+        updatedAt: stamp(),
+      }
+    })
+    return tpl
+  }
+  const tpl: TaskTemplate = {
+    id: uid('ttpl'),
+    name: input.name.trim(),
+    scope: input.scope,
+    businessId: input.scope === 'business' ? input.businessId : null,
+    description: input.description.trim(),
+    status: input.status,
+    createdAt: stamp(),
+    updatedAt: stamp(),
+    items: input.items.map((item, index) => ({
+      id: item.id ?? uid('tti'),
+      name: item.name,
+      description: item.description,
+      startOffsetDays: item.startOffsetDays,
+      startTime: item.startTime,
+      dueOffsetDays: item.dueOffsetDays,
+      dueTime: item.dueTime,
+      sortOrder: index + 1,
+      createdAt: stamp(),
+      updatedAt: stamp(),
+    })),
+  }
+  db.taskTemplates.unshift(tpl)
+  return tpl
+}
+
+export function deleteTaskTemplate(id: string) {
+  db.taskTemplates = db.taskTemplates.filter((t) => t.id !== id)
+  // 模板删除后，历史任务与新任务都保留，只解除来源引用（与“任务生成后脱离模板”一致）
+  db.tasks.forEach((t) => {
+    if (t.sourceTemplateId === id) {
+      t.sourceTemplateId = null
+      t.sourceTemplateItemId = null
+    }
+  })
+}
+
+/* ------------------------------------------------------------------ *
+ * 写操作：属性定义 / 属性模板
+ * ------------------------------------------------------------------ */
+
+export interface AttributeDefinitionInput {
+  name: string
+  key: string
+  type: AttributeDefinition['type']
+  scope: 'global' | 'business'
+  businessId: string | null
+  options: string[]
+  required: boolean
+}
+
+export function saveAttributeDefinition(id: string | null, input: AttributeDefinitionInput): AttributeDefinition {
+  if (id) {
+    const def = db.attributeDefinitions.find((d) => d.id === id)!
+    Object.assign(def, {
+      name: input.name.trim(),
+      key: input.key.trim() || def.key,
+      type: input.type,
+      scope: input.scope,
+      businessId: input.scope === 'business' ? input.businessId : null,
+      options: input.options,
+      required: input.required,
+      updatedAt: stamp(),
+    })
+    return def
+  }
+  const def: AttributeDefinition = {
+    id: uid('def'),
+    name: input.name.trim(),
+    key: input.key.trim() || `field_${db.attributeDefinitions.length + 1}`,
+    type: input.type,
+    scope: input.scope,
+    businessId: input.scope === 'business' ? input.businessId : null,
+    options: input.options,
+    required: input.required,
+    sortOrder: db.attributeDefinitions.length + 1,
+    createdAt: stamp(),
+    updatedAt: stamp(),
+  }
+  db.attributeDefinitions.push(def)
+  return def
+}
+
+export function deleteAttributeDefinition(id: string) {
+  db.attributeDefinitions = db.attributeDefinitions.filter((d) => d.id !== id)
+  db.attributeTemplates = db.attributeTemplates.map((t) => ({
+    ...t,
+    definitionIds: t.definitionIds.filter((d) => d !== id),
+  }))
+  db.activityAttributeValues = db.activityAttributeValues.filter((v) => v.definitionId !== id)
+}
+
+export interface AttributeTemplateInput {
+  name: string
+  description: string
+  scope: 'global' | 'business'
+  businessId: string | null
+  definitionIds: string[]
+}
+
+export function saveAttributeTemplate(id: string | null, input: AttributeTemplateInput): AttributeTemplate {
+  if (id) {
+    const tpl = db.attributeTemplates.find((t) => t.id === id)!
+    Object.assign(tpl, {
+      name: input.name.trim(),
+      description: input.description.trim(),
+      scope: input.scope,
+      businessId: input.scope === 'business' ? input.businessId : null,
+      definitionIds: input.definitionIds,
+      updatedAt: stamp(),
+    })
+    return tpl
+  }
+  const tpl: AttributeTemplate = {
+    id: uid('atpl'),
+    name: input.name.trim(),
+    description: input.description.trim(),
+    scope: input.scope,
+    businessId: input.scope === 'business' ? input.businessId : null,
+    definitionIds: input.definitionIds,
+    createdAt: stamp(),
+    updatedAt: stamp(),
+  }
+  db.attributeTemplates.unshift(tpl)
+  return tpl
+}
+
+export function deleteAttributeTemplate(id: string) {
+  db.attributeTemplates = db.attributeTemplates.filter((t) => t.id !== id)
+  db.activities.forEach((a) => {
+    if (a.attributeTemplateId === id) a.attributeTemplateId = null
+  })
+}
+
+/* ------------------------------------------------------------------ *
+ * 提醒与通知
+ * ------------------------------------------------------------------ */
+
+export function setReminderStatus(id: string, status: ReminderStatus) {
+  const reminder = db.reminders.find((r) => r.id === id)
+  if (!reminder) return
+  reminder.status = status
+  reminder.handledAt = status === 'handled' ? stamp() : null
+  reminder.updatedAt = stamp()
+}
+
+export function markAllRemindersHandled(ids: string[]) {
+  ids.forEach((id) => setReminderStatus(id, 'handled'))
+}
+
+export function markNotificationRead(id: string) {
+  const n = db.notifications.find((item) => item.id === id)
+  if (!n) return
+  n.status = 'read'
+  n.readAt = stamp()
+}
+
+export function markAllNotificationsRead() {
+  db.notifications.forEach((n) => {
+    if (n.status === 'unread') {
+      n.status = 'read'
+      n.readAt = stamp()
+    }
+  })
+}
+
+export function clearNotifications() {
+  db.notifications = []
+}
+
+function pushNotification(reminder: TaskReminder, title: string, body: string) {
+  const notification: AppNotification = {
+    id: uid('ntf'),
+    reminderId: reminder.id,
+    taskId: reminder.taskId,
+    title,
+    body,
+    status: 'unread',
+    readAt: null,
+    createdAt: stamp(),
+    updatedAt: stamp(),
+  }
+  db.notifications.unshift(notification)
+}
+
+const REMINDER_TYPE_LABEL: Record<ReminderType, string> = {
+  start: '任务开始提醒',
+  due: '任务截止提醒',
+  custom: '自定义提醒',
+  overdue: '任务逾期提醒',
+}
+
+/**
+ * 提醒调度：应用运行期间每 20 秒检查一次待触发提醒。
+ * 触发后写入站内通知；桌面通知由 notify 注入的回调处理（需授权）。
+ */
+export function tickReminders(notify?: (title: string, body: string) => void) {
+  const now = Date.now()
+  let changed = false
+
+  for (const reminder of db.reminders) {
+    if (reminder.status !== 'pending') continue
+    const task = taskById(reminder.taskId)
+    if (!task || task.status === 'done' || task.status === 'cancelled') {
+      if (task && (task.status === 'done' || task.status === 'cancelled')) {
+        reminder.status = 'cancelled'
+        reminder.updatedAt = stamp()
+        changed = true
+      }
+      continue
+    }
+    if (new Date(reminder.remindAt).getTime() > now) continue
+
+    reminder.status = 'triggered'
+    reminder.triggeredAt = stamp()
+    reminder.updatedAt = stamp()
+    changed = true
+
+    const title = REMINDER_TYPE_LABEL[reminder.type]
+    const body = `「${task.name}」${reminder.type === 'start' ? '已到开始时间' : '已到提醒时间'}`
+    pushNotification(reminder, title, body)
+    notify?.(title, body)
+  }
+
+  return changed
+}
+
+/** 应用启动时把运行期错过的提醒补记为已触发（PRD 7：提醒错过） */
+export function catchUpMissedReminders(notify?: (title: string, body: string) => void) {
+  tickReminders(notify)
+}
+
+export function setPreferences(patch: Partial<ReminderPreference>) {
+  Object.assign(db.preferences, patch)
+}
+
+/* ------------------------------------------------------------------ *
+ * 数据管理
+ * ------------------------------------------------------------------ */
+
+export function replaceDatabase(next: Database) {
+  Object.assign(db, next)
+}

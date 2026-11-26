@@ -1,0 +1,42 @@
+{
+  "name": "personal-workbench",
+  "private": true,
+  "version": "0.1.5",
+  "type": "module",
+  "description": "个人游戏活动管理工作台 (Tauri 2 + Vue 3 + TypeScript)",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "tauri:build:updater": "tauri build --config src-tauri/tauri.release.conf.json",
+    "tauri:build:test-update": "tauri build --bundles nsis --config src-tauri/tauri.test-update.conf.json",
+    "sign:windows": "node scripts/sign-windows.cjs",
+    "release:latest": "node scripts/make-latest-json.cjs",
+    "build:github": "node scripts/build-github.cjs",
+    "configure:update": "node scripts/configure-update.cjs"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.1.1",
+    "@tauri-apps/plugin-autostart": "^2.7.0",
+    "@tauri-apps/plugin-notification": "^2.2.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
+    "@tauri-apps/plugin-sql": "^2.6.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.1.0",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "jsdom": "^31.0.1",
+    "typescript": "~5.6.3",
+    "vite": "^6.0.5",
+    "vitest": "^5.1.1",
+    "vue-tsc": "^2.1.10"
+  }
+}

@@ -1,0 +1,27 @@
+# 本地工作台记忆与临时数据
+.workbuddy/
+
+node_modules
+dist
+dist-ssr
+.DS_Store
+*.local
+.shots
+src-tauri/target
+src-tauri/gen
+src-tauri/app-icon.png
+.env
+.env.*
+!.env.example
+
+# 签名与更新
+.certs
+*.pfx
+*.key
+src-tauri/target/release/bundle/nsis/latest.json
+
+# 发布产物
+release/
+
+# 由 scripts/configure-update.cjs 生成
+src-tauri/tauri.github.conf.json

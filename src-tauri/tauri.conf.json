@@ -1,0 +1,65 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "PersonalWorkbench",
+  "version": "0.1.5",
+  "identifier": "com.personal.workbench",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://127.0.0.1:1420",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "个人工作台 · 游戏活动管理",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 1180,
+        "minHeight": 740,
+        "resizable": true,
+        "center": true,
+        "decorations": true,
+        "transparent": false,
+        "theme": "Light",
+        "backgroundColor": "#F5F7FC"
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis",
+      "msi"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": [
+          "SimpChinese"
+        ]
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://releases.example.com/personal-workbench/latest.json"
+      ],
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRBNDVERTI0QTAyNzU4OTgKUldTWVdDZWdKTjVGU2pOWGN5OGJtUEV2czI3NHR6Y3NJeW5aa2sza3ZRU1dkaERmZXJCd2F6MGQK",
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

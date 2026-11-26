@@ -1,0 +1,234 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { resetDatabase } from '../src/data/db'
+import {
+  activeBusinesses,
+  activityById,
+  createActivity,
+  delayTask,
+  deleteTaskTemplate,
+  initWorkspace,
+  logsOfTask,
+  remindersOfTask,
+  saveTaskTemplate,
+  setBusinessStatus,
+  setTaskStatus,
+  state,
+  stats,
+  taskById,
+  tasksOfActivity,
+  updateTask,
+} from '../src/store/workspace'
+
+/**
+ * 只覆盖 PRD 里会被后续改动破坏的业务规则，不做 UI 快照。
+ * 全新安装是空库，用例里显式载入示例数据再断言。
+ */
+beforeEach(async () => {
+  localStorage.clear()
+  await initWorkspace()
+  await resetDatabase()
+  await initWorkspace()
+})
+
+describe('全新安装', () => {
+  it('不写入任何业务数据，示例数据需用户主动载入', async () => {
+    localStorage.clear()
+    await initWorkspace()
+
+    expect(state.businesses).toHaveLength(0)
+    expect(state.activities).toHaveLength(0)
+    expect(state.tasks).toHaveLength(0)
+    expect(state.taskTemplates).toHaveLength(0)
+    expect(state.reminders).toHaveLength(0)
+    expect(stats.value.pending).toBe(0)
+    expect(stats.value.completionRate).toBe(0)
+  })
+})
+
+const DAY = 86400000
+
+describe('活动创建与批量生成任务', () => {
+  it('按模板偏移天数生成任务，保持模板项顺序并落在本地时间', () => {
+    const start = new Date()
+    start.setDate(start.getDate() + 3)
+    start.setHours(10, 0, 0, 0)
+
+    const activity = createActivity({
+      activity: {
+        name: '测试活动',
+        businessId: null,
+        description: '',
+        startAt: start.toISOString(),
+        endAt: null,
+        status: 'planning',
+        attributeTemplateId: null,
+      },
+      attributeValues: {},
+      selections: [{ templateId: 'ttpl_launch', itemIds: ['tti_1', 'tti_2', 'tti_3'] }],
+    })
+
+    const created = tasksOfActivity(activity.id)
+    expect(created.map((t) => t.name)).toEqual(['完成开发', '预约测试', '发布前端'])
+
+    // tti_1：开始 D-3 10:00，截止 D0 14:00
+    const first = created[0]
+    expect(first.startAt).toBeTruthy()
+    expect(first.dueAt).toBeTruthy()
+    expect(Math.round((start.getTime() - new Date(first.startAt!).getTime()) / DAY)).toBe(3)
+
+    const due = new Date(first.dueAt!)
+    expect(due.getHours()).toBe(14)
+    expect(due.getMinutes()).toBe(0)
+    expect(due.getDate()).toBe(start.getDate())
+  })
+
+  it('活动可以不归属任何游戏业务', () => {
+    const activity = createActivity({
+      activity: {
+        name: '未归属活动',
+        businessId: null,
+        description: '',
+        startAt: null,
+        endAt: null,
+        status: 'planning',
+        attributeTemplateId: null,
+      },
+      attributeValues: {},
+      selections: [],
+    })
+    expect(activity.businessId).toBeNull()
+    expect(activityById(activity.id)?.name).toBe('未归属活动')
+  })
+})
+
+describe('模板修改与历史任务解耦', () => {
+  it('改名或调整模板项都不会回写已生成任务', () => {
+    const before = taskById('task_1')!
+    const snapshot = { name: before.name, dueAt: before.dueAt, startAt: before.startAt }
+    const template = state.taskTemplates.find((t) => t.id === 'ttpl_launch')!
+
+    saveTaskTemplate('ttpl_launch', {
+      name: '活动上线标准流程 V2',
+      scope: 'global',
+      businessId: null,
+      description: '改版',
+      status: 'active',
+      items: template.items.map((item) => ({
+        id: item.id,
+        name: item.name === '完成开发' ? '完成开发（改名）' : item.name,
+        description: item.description,
+        startOffsetDays: item.startOffsetDays,
+        startTime: item.startTime,
+        dueOffsetDays: item.dueOffsetDays,
+        dueTime: item.dueTime,
+      })),
+    })
+
+    expect(state.taskTemplates.find((t) => t.id === 'ttpl_launch')?.name).toBe('活动上线标准流程 V2')
+    const after = taskById('task_1')!
+    expect(after.name).toBe(snapshot.name)
+    expect(after.dueAt).toBe(snapshot.dueAt)
+    expect(after.startAt).toBe(snapshot.startAt)
+  })
+
+  it('删除模板只解除来源引用，任务本身保留', () => {
+    expect(taskById('task_1')?.sourceTemplateId).toBe('ttpl_launch')
+    deleteTaskTemplate('ttpl_launch')
+
+    const task = taskById('task_1')!
+    expect(task).toBeTruthy()
+    expect(task.sourceTemplateId).toBeNull()
+    expect(task.sourceTemplateItemId).toBeNull()
+    expect(state.taskTemplates.some((t) => t.id === 'ttpl_launch')).toBe(false)
+  })
+})
+
+describe('任务状态与提醒联动', () => {
+  it('完成任务后未触发的提醒全部失效，并记录完成时间', () => {
+    const pendingBefore = state.reminders.filter(
+      (r) => r.taskId === 'task_3' && r.status === 'pending',
+    )
+    expect(pendingBefore.length).toBeGreaterThan(0)
+
+    setTaskStatus('task_3', 'done')
+
+    expect(state.reminders.filter((r) => r.taskId === 'task_3' && r.status === 'pending')).toHaveLength(0)
+    expect(taskById('task_3')!.completedAt).toBeTruthy()
+    expect(logsOfTask('task_3')[0].content).toContain('已完成')
+  })
+
+  it('重新打开任务会清空完成时间并写入操作记录', () => {
+    setTaskStatus('task_3', 'done')
+    setTaskStatus('task_3', 'todo')
+
+    expect(taskById('task_3')!.completedAt).toBeNull()
+    const latest = logsOfTask('task_3')[0]
+    expect(latest.actionType).toBe('status')
+    expect(latest.content).toContain('待开始')
+  })
+
+  it('取消任务同样会让未触发提醒失效', () => {
+    setTaskStatus('task_5', 'cancelled')
+    expect(state.reminders.filter((r) => r.taskId === 'task_5' && r.status === 'pending')).toHaveLength(0)
+  })
+
+  it('延期会更新截止时间，并把挂在旧截止时间上的提醒一起顺延', () => {
+    const newDue = new Date(Date.now() + 7 * DAY)
+    newDue.setHours(18, 0, 0, 0)
+
+    delayTask('task_6', newDue.toISOString(), true)
+
+    expect(taskById('task_6')!.dueAt).toBe(newDue.toISOString())
+    const reminder = remindersOfTask('task_6').find((r) => r.id === 'rem_7')!
+    expect(reminder.remindAt).toBe(newDue.toISOString())
+    expect(logsOfTask('task_6')[0].actionType).toBe('delay')
+  })
+
+  it('同一时间点的重复提醒会被去重', () => {
+    const task = taskById('task_1')!
+    const sameTime = new Date(Date.now() + 3600000).toISOString()
+
+    updateTask('task_1', {
+      activityId: task.activityId,
+      name: task.name,
+      description: '',
+      startAt: null,
+      dueAt: null,
+      notes: '',
+      status: 'todo',
+      reminders: [
+        { id: 'draft_a', remindAt: sameTime, type: 'custom' },
+        { id: 'draft_b', remindAt: sameTime, type: 'custom' },
+      ],
+    })
+
+    const pending = state.reminders.filter((r) => r.taskId === 'task_1' && r.status === 'pending')
+    const times = pending.map((r) => new Date(r.remindAt).getTime())
+    expect(new Set(times).size).toBe(times.length)
+    expect(times).toContain(new Date(sameTime).getTime())
+  })
+})
+
+describe('统计口径与筛选基础', () => {
+  it('待完成数与逾期数与任务集合一致，完成率不会越界', () => {
+    const tasks = state.tasks.filter((t) => !t.archivedAt)
+    const pending = tasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled')
+    const overdue = pending.filter(
+      (t) => t.dueAt && new Date(t.dueAt).getTime() < Date.now(),
+    )
+
+    expect(stats.value.pending).toBe(pending.length)
+    expect(stats.value.overdue).toBe(overdue.length)
+    expect(stats.value.completionRate).toBeGreaterThanOrEqual(0)
+    expect(stats.value.completionRate).toBeLessThanOrEqual(100)
+  })
+
+  it('归档业务后不再计入运营业务，历史活动仍可访问', () => {
+    const before = activeBusinesses.value.length
+    setBusinessStatus('biz_game_b', 'archived')
+
+    expect(activeBusinesses.value.length).toBe(before - 1)
+    expect(activeBusinesses.value.some((b) => b.id === 'biz_game_b')).toBe(false)
+    expect(activityById('act_christmas')?.name).toBe('圣诞派对活动')
+  })
+})
