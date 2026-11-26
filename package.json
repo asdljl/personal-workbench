@@ -19,7 +19,8 @@
     "sign:windows": "node scripts/sign-windows.cjs",
     "release:latest": "node scripts/make-latest-json.cjs",
     "build:github": "node scripts/build-github.cjs",
-    "configure:update": "node scripts/configure-update.cjs"
+    "configure:update": "node scripts/configure-update.cjs",
+    "release:publish": "node scripts/publish-github-release.cjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.1.1",

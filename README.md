@@ -100,7 +100,8 @@ src-tauri/        # Tauri 2 配置、Rust 入口、SQLite 迁移（migrations/�
 - 端到端（通过 WebView2 调试端口驱动真实桌面窗口）：新建活动 → 查库确认 `activities` +4 条 `tasks` +8 条 `task_reminders` 落库；完成任务 → `tasks.status/completed_at` 更新；新建模板 → `task_templates` 与 `task_template_items` 各新增一行；重启后界面与库内数据一致。
 - 重置数据 → 13 张表按“子表先删”清空并重写示例数据，`pragma foreign_key_check` 为空，无残留行。
 - 旧数据迁移：清空库文件后重启，`localStorage` 中的快照被完整导入 SQLite（业务 / 活动 / 任务均在），导入后自动清除该 key。
-- GitHub 更新配置生成：`node scripts/configure-update.cjs --repo owner/repo` 产出 endpoint 正确、缺参数时以退出码 2 报错；CI 工作流未在真实 GitHub runner 上跑过。
+- GitHub 更新配置生成：`node scripts/configure-update.cjs --repo owner/repo` 产出 endpoint 正确、缺参数时以退出码 2 报错；CI 工作流未在真实 GitHub runner 上跑过（账号 Actions 被停用）。
+- GitHub 更新源实测：`latest.json` 与安装包已发布在 Releases，`curl` 直取 200；安装 0.1.6 后点「检查更新」返回“已是最新版本”，说明地址、重定向、JSON 解析与版本比较均通。
 - 单实例：再次运行 exe 时第二个进程 105ms 内退出，进程数保持 1，原窗口被取消最小化并聚焦，继续操作后 `tasks` 仍为 17 行、外键校验为空。
 - 后台驻留（debug 与 0.1.3 正式安装版各验一次）：向主窗口发送关闭指令后进程存活、主窗口隐藏（只剩 WebView/通知辅助窗口），再次启动 exe 后同一 PID 的主窗口恢复；「退出应用」确认后进程结束。
 - 关闭行为三态：默认「询问」时关闭会停在前端弹窗（窗口保持可见），选“最小化到托盘 + 记住”后窗口隐藏且 `localStorage` 记录 `tray`，再次关闭不再弹窗；切到「直接退出」后关闭即结束进程（0.1.4 正式版复验）。
@@ -174,18 +175,22 @@ WINDOWS_SIGN_CERT=C://keys//codesign.pfx WINDOWS_SIGN_PASSWORD=*** npm run sign:
 
 不打算自建发布服务器时，GitHub Releases 可以直接当更新源（仓库需为**公开**，私有仓库下载资产要 token，而 updater 不带鉴权）。
 
+**当前仓库**：[asdljl/personal-workbench](https://github.com/asdljl/personal-workbench)（公开），已发布 v0.1.6，安装包与 `latest.json` 在 Releases 里。
+
 **更新地址**（编译进安装包）：
 
 ```
-https://github.com/<owner>/<repo>/releases/latest/download/latest.json
+https://github.com/asdljl/personal-workbench/releases/latest/download/latest.json
 ```
 
 **一条链路两处生效**：
 
 | 场景 | 命令 |
 | --- | --- |
-| 打 tag 自动发布（推荐） | `git tag v0.1.6 && git push origin v0.1.6` |
-| 本地先验证 | `TAURI_SIGNING_PRIVATE_KEY=$(cat ~/.tauri/workbench.key) npm run build:github -- --repo owner/repo` |
+| 打 tag 自动发布（需 Actions 可用） | `git tag v0.1.7 && git push origin v0.1.7` |
+| Actions 不可用时手动发布 | `npm run build:github -- --repo owner/repo` → `GITHUB_TOKEN=*** npm run release:publish` |
+
+> 本仓库账号的 GitHub Actions 当前被停用（`Actions has been disabled for this user`），v0.1.6 是通过 `release:publish` 上传的。在账号 Settings → Actions 里恢复后，`.github/workflows/release.yml` 即可接管；两种方式产出的资产一致。
 
 CI 见 `.github/workflows/release.yml`：Windows runner 上 `npm ci` → `npm test` → 生成更新配置 → `tauri-action` 构建 NSIS、签名、创建 Release，并上传安装包与 `latest.json`（`includeUpdaterJson` + `updaterJsonPreferNsis`）。
 
@@ -210,6 +215,7 @@ git tag v0.1.6 && git push origin v0.1.6
 - GitHub 的 `latest` 只指向「已发布且非预发布」的 release，草稿或 prerelease 不会被更新检查看到。
 - 仓库改名/转移会让旧版安装包里写死的 endpoint 404，需要保留旧地址跳转，或发一个新版本把地址换掉。
 - 每次发版前先改三处版本号（`package.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`），CI 用 `tauri.conf.json` 的版本作为 tag 与安装包版本。
+- 手动发布脚本可重复执行：同名资产存在会跳过，草稿发布会自动转正式。
 
 ### 9.4 已验证与未验证
 
