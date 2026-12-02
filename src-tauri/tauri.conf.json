@@ -56,7 +56,7 @@
       "endpoints": [
         "https://github.com/asdljl/personal-workbench/releases/latest/download/latest.json"
       ],
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDRBNDVERTI0QTAyNzU4OTgKUldTWVdDZWdKTjVGU2pOWGN5OGJtUEV2czI3NHR6Y3NJeW5aa2sza3ZRU1dkaERmZXJCd2F6MGQK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDMwOTZEQTNBQUMwMEU4NzYKUldSMjZBQ3NPdHFXTUR5M3JFNitNOVE5Qm5DQlFGODE2UCtrTGFYUmNsTlJNMGxnanp3VVdFMHkK",
       "windows": {
         "installMode": "passive"
       }
