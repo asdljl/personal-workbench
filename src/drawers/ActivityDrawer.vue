@@ -20,6 +20,7 @@ import {
   businessById,
   createActivity,
   definitionsOfTemplates,
+  deriveStatusFromTimes,
   setActivityAttributeValues,
   setActivityStatus,
   state,
@@ -56,6 +57,12 @@ const form = reactive({
   description: '',
   startAt: '',
   endAt: '',
+  devStartAt: '',
+  devEndAt: '',
+  testStartAt: '',
+  testEndAt: '',
+  onlineStartAt: '',
+  onlineEndAt: '',
   status: 'planning',
   statusAuto: true,
   attributeTemplateIds: [] as string[],
@@ -84,6 +91,12 @@ function loadActivity() {
   form.description = a.description
   form.startAt = toLocalInput(a.startAt)
   form.endAt = toLocalInput(a.endAt)
+  form.devStartAt = toLocalInput(a.devStartAt)
+  form.devEndAt = toLocalInput(a.devEndAt)
+  form.testStartAt = toLocalInput(a.testStartAt)
+  form.testEndAt = toLocalInput(a.testEndAt)
+  form.onlineStartAt = toLocalInput(a.onlineStartAt)
+  form.onlineEndAt = toLocalInput(a.onlineEndAt)
   form.status = a.status
   form.statusAuto = a.statusAuto
   form.attributeTemplateIds = [
@@ -117,17 +130,29 @@ function resetStatusAuto() {
 }
 
 function derivedStatus(): string {
-  const now = Date.now()
-  const start = form.startAt ? new Date(form.startAt).getTime() : null
-  const end = form.endAt ? new Date(form.endAt).getTime() : null
-  if (start && now < start) return 'planning'
-  if (end && now > end) return 'ended'
-  if (!start && !end) return 'planning'
-  return 'ongoing'
+  return deriveStatusFromTimes({
+    startAt: fromLocalInput(form.startAt),
+    endAt: fromLocalInput(form.endAt),
+    devStartAt: fromLocalInput(form.devStartAt),
+    devEndAt: fromLocalInput(form.devEndAt),
+    testStartAt: fromLocalInput(form.testStartAt),
+    testEndAt: fromLocalInput(form.testEndAt),
+    onlineStartAt: fromLocalInput(form.onlineStartAt),
+    onlineEndAt: fromLocalInput(form.onlineEndAt),
+  })
 }
 
 watch(
-  () => [form.startAt, form.endAt],
+  () => [
+    form.startAt,
+    form.endAt,
+    form.devStartAt,
+    form.devEndAt,
+    form.testStartAt,
+    form.testEndAt,
+    form.onlineStartAt,
+    form.onlineEndAt,
+  ],
   () => {
     if (form.statusAuto) form.status = derivedStatus()
   },
@@ -267,6 +292,17 @@ function validateStep1() {
     errors.endAt = '结束时间不能早于开始时间'
     return false
   }
+  const pairs: Array<[string, string, string, string]> = [
+    [form.devStartAt, form.devEndAt, 'devEndAt', '开发周期'],
+    [form.testStartAt, form.testEndAt, 'testEndAt', '测试周期'],
+    [form.onlineStartAt, form.onlineEndAt, 'onlineEndAt', '上线周期'],
+  ]
+  for (const [start, end, errKey, label] of pairs) {
+    if (start && end && new Date(end) < new Date(start)) {
+      errors[errKey] = `${label}结束时间不能早于开始时间`
+      return false
+    }
+  }
   return true
 }
 
@@ -314,6 +350,12 @@ function submitCreate() {
         description: form.description,
         startAt: fromLocalInput(form.startAt),
         endAt: fromLocalInput(form.endAt),
+        devStartAt: fromLocalInput(form.devStartAt),
+        devEndAt: fromLocalInput(form.devEndAt),
+        testStartAt: fromLocalInput(form.testStartAt),
+        testEndAt: fromLocalInput(form.testEndAt),
+        onlineStartAt: fromLocalInput(form.onlineStartAt),
+        onlineEndAt: fromLocalInput(form.onlineEndAt),
         status: form.status,
         statusAuto: form.statusAuto,
         attributeTemplateIds: [...form.attributeTemplateIds],
@@ -341,6 +383,12 @@ function submitEdit() {
     description: form.description,
     startAt: fromLocalInput(form.startAt),
     endAt: fromLocalInput(form.endAt),
+    devStartAt: fromLocalInput(form.devStartAt),
+    devEndAt: fromLocalInput(form.devEndAt),
+    testStartAt: fromLocalInput(form.testStartAt),
+    testEndAt: fromLocalInput(form.testEndAt),
+    onlineStartAt: fromLocalInput(form.onlineStartAt),
+    onlineEndAt: fromLocalInput(form.onlineEndAt),
     status: form.status,
     statusAuto: form.statusAuto,
     attributeTemplateIds: [...form.attributeTemplateIds],
@@ -381,6 +429,12 @@ const timelineItems = computed(() => {
   const a = activity.value
   if (!a) return []
   const items: { at: string; title: string; desc: string; tone: string }[] = []
+  if (a.devStartAt) items.push({ at: a.devStartAt, title: '开发开始', desc: '进入开发周期', tone: 'orange' })
+  if (a.devEndAt) items.push({ at: a.devEndAt, title: '开发完成', desc: '开发周期结束', tone: 'orange' })
+  if (a.testStartAt) items.push({ at: a.testStartAt, title: '测试开始', desc: '进入测试周期', tone: 'purple' })
+  if (a.testEndAt) items.push({ at: a.testEndAt, title: '测试完成', desc: '测试周期结束', tone: 'purple' })
+  if (a.onlineStartAt) items.push({ at: a.onlineStartAt, title: '上线', desc: '进入上线周期', tone: 'green' })
+  if (a.onlineEndAt) items.push({ at: a.onlineEndAt, title: '下线', desc: '上线周期结束', tone: 'gray' })
   if (a.startAt) items.push({ at: a.startAt, title: '活动开始', desc: '活动进入可参与状态', tone: 'green' })
   activityTasks.value
     .filter((t) => t.dueAt)
@@ -528,15 +582,54 @@ function startEdit() {
 
         <div class="field-row">
           <div class="field">
-            <label class="field-label">开始时间</label>
+            <label class="field-label">活动总周期 · 开始</label>
             <input v-model="form.startAt" type="datetime-local" class="input" />
           </div>
           <div class="field">
-            <label class="field-label">结束时间</label>
+            <label class="field-label">活动总周期 · 结束</label>
             <input v-model="form.endAt" type="datetime-local" class="input" :class="{ invalid: errors.endAt }" />
             <span v-if="errors.endAt" class="field-error">{{ errors.endAt }}</span>
           </div>
         </div>
+
+        <div class="section-divider">阶段周期（可选，用于自动推导状态）</div>
+
+        <div class="field-row">
+          <div class="field">
+            <label class="field-label">开发周期 · 开始</label>
+            <input v-model="form.devStartAt" type="datetime-local" class="input" />
+          </div>
+          <div class="field">
+            <label class="field-label">开发周期 · 结束</label>
+            <input v-model="form.devEndAt" type="datetime-local" class="input" :class="{ invalid: errors.devEndAt }" />
+            <span v-if="errors.devEndAt" class="field-error">{{ errors.devEndAt }}</span>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label class="field-label">测试周期 · 开始</label>
+            <input v-model="form.testStartAt" type="datetime-local" class="input" />
+          </div>
+          <div class="field">
+            <label class="field-label">测试周期 · 结束</label>
+            <input v-model="form.testEndAt" type="datetime-local" class="input" :class="{ invalid: errors.testEndAt }" />
+            <span v-if="errors.testEndAt" class="field-error">{{ errors.testEndAt }}</span>
+          </div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label class="field-label">上线周期 · 开始</label>
+            <input v-model="form.onlineStartAt" type="datetime-local" class="input" />
+          </div>
+          <div class="field">
+            <label class="field-label">上线周期 · 结束</label>
+            <input v-model="form.onlineEndAt" type="datetime-local" class="input" :class="{ invalid: errors.onlineEndAt }" />
+            <span v-if="errors.onlineEndAt" class="field-error">{{ errors.onlineEndAt }}</span>
+          </div>
+        </div>
+        <span class="field-hint">配置阶段周期后，状态会按当前时间自动显示为开发中 / 测试中 / 上线中 / 已下线。</span>
 
         <div class="field">
           <label class="field-label">活动状态</label>
@@ -738,8 +831,20 @@ function startEdit() {
             <strong>{{ businessName }}</strong>
           </div>
           <div class="confirm-row">
-            <span>活动周期</span>
+            <span>活动总周期</span>
             <strong>{{ formatRange(fromLocalInput(form.startAt), fromLocalInput(form.endAt)) }}</strong>
+          </div>
+          <div v-if="form.devStartAt || form.devEndAt" class="confirm-row">
+            <span>开发周期</span>
+            <strong>{{ formatRange(fromLocalInput(form.devStartAt), fromLocalInput(form.devEndAt)) }}</strong>
+          </div>
+          <div v-if="form.testStartAt || form.testEndAt" class="confirm-row">
+            <span>测试周期</span>
+            <strong>{{ formatRange(fromLocalInput(form.testStartAt), fromLocalInput(form.testEndAt)) }}</strong>
+          </div>
+          <div v-if="form.onlineStartAt || form.onlineEndAt" class="confirm-row">
+            <span>上线周期</span>
+            <strong>{{ formatRange(fromLocalInput(form.onlineStartAt), fromLocalInput(form.onlineEndAt)) }}</strong>
           </div>
           <div class="confirm-row">
             <span>属性模板</span>
@@ -785,8 +890,20 @@ function startEdit() {
             <strong>{{ businessName }}</strong>
           </div>
           <div class="info-row">
-            <span>活动周期</span>
+            <span>活动总周期</span>
             <strong>{{ formatRange(activity?.startAt ?? null, activity?.endAt ?? null) }}</strong>
+          </div>
+          <div v-if="activity?.devStartAt || activity?.devEndAt" class="info-row">
+            <span>开发周期</span>
+            <strong>{{ formatRange(activity?.devStartAt ?? null, activity?.devEndAt ?? null) }}</strong>
+          </div>
+          <div v-if="activity?.testStartAt || activity?.testEndAt" class="info-row">
+            <span>测试周期</span>
+            <strong>{{ formatRange(activity?.testStartAt ?? null, activity?.testEndAt ?? null) }}</strong>
+          </div>
+          <div v-if="activity?.onlineStartAt || activity?.onlineEndAt" class="info-row">
+            <span>上线周期</span>
+            <strong>{{ formatRange(activity?.onlineStartAt ?? null, activity?.onlineEndAt ?? null) }}</strong>
           </div>
           <div class="info-row">
             <span>活动状态</span>

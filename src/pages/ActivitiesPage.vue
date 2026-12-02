@@ -192,7 +192,13 @@ function attributeSummary(activity: Activity) {
                     class="mini-thumb"
                     :style="{ background: `linear-gradient(140deg, ${businessById(act.businessId)?.color ?? '#9C7BF0'}, #c3d2ff)` }"
                   >
-                    {{ act.name.slice(0, 1) }}
+                    <img
+                      v-if="businessById(act.businessId)?.iconUrl"
+                      :src="businessById(act.businessId)!.iconUrl!"
+                      alt=""
+                      class="mini-thumb-img"
+                    />
+                    <template v-else>{{ act.name.slice(0, 1) }}</template>
                   </span>
                   <span class="title-stack">
                     <strong>{{ act.name }}</strong>
@@ -389,6 +395,12 @@ function attributeSummary(activity: Activity) {
   color: #fff;
   font-size: 13px;
   font-weight: 700;
+  overflow: hidden;
+}
+.mini-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .title-stack {
   display: flex;

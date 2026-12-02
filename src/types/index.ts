@@ -5,7 +5,16 @@
 
 export type Scope = 'global' | 'business'
 export type BusinessStatus = 'active' | 'archived'
-export type ActivityStatus = 'planning' | 'ongoing' | 'ended' | 'archived' | 'cancelled'
+export type ActivityStatus =
+  | 'planning'
+  | 'developing'
+  | 'testing'
+  | 'online'
+  | 'offline'
+  | 'ongoing'
+  | 'ended'
+  | 'archived'
+  | 'cancelled'
 export type TaskStatus = 'todo' | 'doing' | 'done' | 'cancelled'
 export type ReminderType = 'start' | 'due' | 'custom' | 'overdue'
 export type ReminderStatus = 'pending' | 'triggered' | 'handled' | 'cancelled'
@@ -81,8 +90,18 @@ export interface Activity extends BaseEntity {
   businessId: string | null
   name: string
   description: string
+  /** 活动总周期 */
   startAt: string | null
   endAt: string | null
+  /** 开发周期 */
+  devStartAt: string | null
+  devEndAt: string | null
+  /** 测试周期 */
+  testStartAt: string | null
+  testEndAt: string | null
+  /** 上线周期 */
+  onlineStartAt: string | null
+  onlineEndAt: string | null
   /** 状态 key，内置或用户在配置中心自定义 */
   status: string
   /** true = 按起止时间自动推导；false = 用户手动指定 */

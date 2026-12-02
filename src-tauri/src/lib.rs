@@ -80,6 +80,12 @@ fn migrations() -> Vec<Migration> {
             sql: include_str!("../migrations/004_activity_template_ids.sql"),
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 5,
+            description: "activity_phase_periods",
+            sql: include_str!("../migrations/005_activity_phases.sql"),
+            kind: MigrationKind::Up,
+        },
     ]
 }
 

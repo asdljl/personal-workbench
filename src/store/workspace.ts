@@ -179,17 +179,74 @@ export function statusLabel(key: string) {
   return statusMeta(key).label
 }
 
+/** 活动各类时间窗口（总周期 + 开发 / 测试 / 上线阶段） */
+export interface ActivityTimeWindows {
+  startAt: string | null
+  endAt: string | null
+  devStartAt: string | null
+  devEndAt: string | null
+  testStartAt: string | null
+  testEndAt: string | null
+  onlineStartAt: string | null
+  onlineEndAt: string | null
+}
+
+/**
+ * 按时间窗口推导活动状态。
+ * - 配置了阶段时间时：开发中 / 测试中 / 上线中 / 已下线（结束后）/ 筹备中（开始前）
+ * - 仅有总周期时：保持旧逻辑 筹备中 / 进行中 / 已结束
+ */
+export function deriveStatusFromTimes(w: ActivityTimeWindows, now: Date = new Date()): string {
+  const ts = (v: string | null) => (v ? new Date(v).getTime() : null)
+  const nowMs = now.getTime()
+  const hasPhases = !!(
+    w.devStartAt ||
+    w.devEndAt ||
+    w.testStartAt ||
+    w.testEndAt ||
+    w.onlineStartAt ||
+    w.onlineEndAt
+  )
+
+  if (hasPhases) {
+    // 命中的阶段窗口优先（重叠时按 上线 > 测试 > 开发）
+    if (inRange(now, w.onlineStartAt, w.onlineEndAt)) return 'online'
+    if (inRange(now, w.testStartAt, w.testEndAt)) return 'testing'
+    if (inRange(now, w.devStartAt, w.devEndAt)) return 'developing'
+
+    const phaseEnds = [w.onlineEndAt, w.testEndAt, w.devEndAt].map(ts).filter((v): v is number => v !== null)
+    const lastPhaseEnd = phaseEnds.length ? Math.max(...phaseEnds) : null
+    const totalEnd = ts(w.endAt)
+    if (lastPhaseEnd !== null && nowMs > lastPhaseEnd) return 'offline'
+    if (totalEnd !== null && nowMs > totalEnd) return 'offline'
+
+    const phaseStarts = [w.devStartAt, w.testStartAt, w.onlineStartAt].map(ts).filter((v): v is number => v !== null)
+    const firstPhaseStart = phaseStarts.length ? Math.min(...phaseStarts) : null
+    if (firstPhaseStart !== null && nowMs < firstPhaseStart) return 'planning'
+
+    // 阶段间隙：展示已开启的最靠后阶段
+    const onlineStart = ts(w.onlineStartAt)
+    if (onlineStart !== null && nowMs >= onlineStart) return 'online'
+    const testStart = ts(w.testStartAt)
+    if (testStart !== null && nowMs >= testStart) return 'testing'
+    const devStart = ts(w.devStartAt)
+    if (devStart !== null && nowMs >= devStart) return 'developing'
+    return 'planning'
+  }
+
+  const start = ts(w.startAt)
+  const end = ts(w.endAt)
+  if (start !== null && nowMs < start) return 'planning'
+  if (end !== null && nowMs > end) return 'ended'
+  if (start === null && end === null) return 'planning'
+  return 'ongoing'
+}
+
 /** 展示用状态：手动指定优先；自动模式按起止时间推导 */
 export function activityState(activity: Activity): string {
   if (!activity.statusAuto) return activity.status
   if (activity.status === 'archived' || activity.status === 'cancelled') return activity.status
-  const now = Date.now()
-  const start = activity.startAt ? new Date(activity.startAt).getTime() : null
-  const end = activity.endAt ? new Date(activity.endAt).getTime() : null
-  if (start !== null && now < start) return 'planning'
-  if (end !== null && now > end) return 'ended'
-  if (start === null && end === null) return 'planning'
-  return 'ongoing'
+  return deriveStatusFromTimes(activity)
 }
 
 export interface ActivityStatusInput {
@@ -358,9 +415,8 @@ export const stats = computed(() => {
 
   const overdue = pending.filter((t) => isOverdue(t))
 
-  const ongoingActivities = db.activities.filter(
-    (a) => a.status !== 'archived' && a.status !== 'cancelled' && inRange(now, a.startAt, a.endAt),
-  )
+  const activeStates = new Set(['ongoing', 'developing', 'testing', 'online'])
+  const ongoingActivities = db.activities.filter((a) => activeStates.has(activityState(a)))
 
   const periodStart = addDays(startOfDay(now), -6)
   const periodTasks = tasks.filter((t) => {
@@ -611,8 +667,18 @@ export interface ActivityInput {
   name: string
   businessId: string | null
   description: string
+  /** 活动总周期 */
   startAt: string | null
   endAt: string | null
+  /** 开发周期 */
+  devStartAt?: string | null
+  devEndAt?: string | null
+  /** 测试周期 */
+  testStartAt?: string | null
+  testEndAt?: string | null
+  /** 上线周期 */
+  onlineStartAt?: string | null
+  onlineEndAt?: string | null
   status: string
   /** 默认 true：按时间推导；手动选状态时传 false */
   statusAuto?: boolean
@@ -689,6 +755,12 @@ export function createActivity(payload: ActivityCreatePayload): Activity {
     description: activity.description.trim(),
     startAt: activity.startAt,
     endAt: activity.endAt,
+    devStartAt: activity.devStartAt ?? null,
+    devEndAt: activity.devEndAt ?? null,
+    testStartAt: activity.testStartAt ?? null,
+    testEndAt: activity.testEndAt ?? null,
+    onlineStartAt: activity.onlineStartAt ?? null,
+    onlineEndAt: activity.onlineEndAt ?? null,
     status: activity.status,
     statusAuto: activity.statusAuto ?? true,
     attributeTemplateIds: templateIds,
@@ -755,6 +827,12 @@ export function updateActivity(id: string, activity: ActivityInput) {
     description: activity.description.trim(),
     startAt: activity.startAt,
     endAt: activity.endAt,
+    devStartAt: activity.devStartAt ?? null,
+    devEndAt: activity.devEndAt ?? null,
+    testStartAt: activity.testStartAt ?? null,
+    testEndAt: activity.testEndAt ?? null,
+    onlineStartAt: activity.onlineStartAt ?? null,
+    onlineEndAt: activity.onlineEndAt ?? null,
     status: activity.status,
     statusAuto: activity.statusAuto ?? true,
     attributeTemplateIds: templateIds,

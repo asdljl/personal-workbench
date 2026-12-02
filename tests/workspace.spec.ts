@@ -242,6 +242,73 @@ describe('可配置活动状态', () => {
     resetActivityStatusToAuto(activity.id)
     expect(activityById(activity.id)!.statusAuto).toBe(true)
   })
+
+  it('按开发/测试/上线阶段时间推导状态', () => {
+    // 示例数据：春日狂欢当前处于上线周期
+    expect(activityState(activityById('act_spring')!)).toBe('online')
+    // 圣诞派对当前处于开发周期
+    expect(activityState(activityById('act_christmas')!)).toBe('developing')
+
+    const created = createActivity({
+      activity: {
+        name: '阶段推导验证',
+        businessId: null,
+        description: '',
+        startAt: new Date(Date.now() - 86400000).toISOString(),
+        endAt: new Date(Date.now() + 86400000).toISOString(),
+        devStartAt: new Date(Date.now() - 86400000 * 10).toISOString(),
+        devEndAt: new Date(Date.now() - 86400000 * 3).toISOString(),
+        testStartAt: new Date(Date.now() - 86400000 * 2).toISOString(),
+        testEndAt: new Date(Date.now() - 86400000).toISOString(),
+        onlineStartAt: new Date(Date.now() - 3600000).toISOString(),
+        onlineEndAt: new Date(Date.now() + 3600000).toISOString(),
+        status: 'planning',
+        statusAuto: true,
+        attributeTemplateIds: [],
+      },
+      attributeValues: {},
+      selections: [],
+    })
+    expect(activityState(created)).toBe('online')
+
+    updateActivity(created.id, {
+      name: created.name,
+      businessId: null,
+      description: '',
+      startAt: created.startAt,
+      endAt: created.endAt,
+      devStartAt: created.devStartAt,
+      devEndAt: created.devEndAt,
+      testStartAt: created.testStartAt,
+      testEndAt: created.testEndAt,
+      onlineStartAt: new Date(Date.now() + 86400000 * 2).toISOString(),
+      onlineEndAt: new Date(Date.now() + 86400000 * 3).toISOString(),
+      status: 'planning',
+      statusAuto: true,
+      attributeTemplateIds: [],
+    })
+    // 上线未开始、测试已结束 → 保持已开启的最靠后阶段（测试中）
+    expect(activityState(activityById(created.id)!)).toBe('testing')
+
+    updateActivity(created.id, {
+      name: created.name,
+      businessId: null,
+      description: '',
+      startAt: created.startAt,
+      endAt: created.endAt,
+      devStartAt: created.devStartAt,
+      devEndAt: new Date(Date.now() - 86400000 * 20).toISOString(),
+      testStartAt: new Date(Date.now() - 86400000 * 18).toISOString(),
+      testEndAt: new Date(Date.now() - 86400000 * 15).toISOString(),
+      onlineStartAt: new Date(Date.now() - 86400000 * 14).toISOString(),
+      onlineEndAt: new Date(Date.now() - 86400000 * 12).toISOString(),
+      status: 'planning',
+      statusAuto: true,
+      attributeTemplateIds: [],
+    })
+    // 所有阶段结束后 → 已下线
+    expect(activityState(activityById(created.id)!)).toBe('offline')
+  })
 })
 
 describe('业务自定义字段', () => {

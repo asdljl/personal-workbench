@@ -23,7 +23,14 @@ import { getSqlite } from './sqlite'
 import { nowISO } from '../utils/date'
 
 const STORAGE_KEY = 'pgow.database'
-const SCHEMA_VERSION = 4
+const SCHEMA_VERSION = 5
+
+/** 合并缺失的内置状态，兼容只含旧 5 项的存量数据 */
+function withSystemStatuses(list: ActivityStatusDef[]): ActivityStatusDef[] {
+  const keys = new Set(list.map((s) => s.key))
+  const missing = DEFAULT_ACTIVITY_STATUSES.filter((s) => !keys.has(s.key))
+  return missing.length ? [...list, ...missing] : list
+}
 
 type Row = Record<string, unknown>
 
@@ -160,6 +167,12 @@ const TABLES: TableSpec[] = [
       'description',
       'start_at',
       'end_at',
+      'dev_start_at',
+      'dev_end_at',
+      'test_start_at',
+      'test_end_at',
+      'online_start_at',
+      'online_end_at',
       'status',
       'status_auto',
       'attribute_template_id',
@@ -176,6 +189,12 @@ const TABLES: TableSpec[] = [
         description: a.description,
         start_at: a.startAt,
         end_at: a.endAt,
+        dev_start_at: a.devStartAt,
+        dev_end_at: a.devEndAt,
+        test_start_at: a.testStartAt,
+        test_end_at: a.testEndAt,
+        online_start_at: a.onlineStartAt,
+        online_end_at: a.onlineEndAt,
         status: a.status,
         status_auto: a.statusAuto ? 1 : 0,
         attribute_template_id: a.attributeTemplateIds?.[0] ?? a.attributeTemplateId ?? null,
@@ -484,6 +503,12 @@ function toActivity(r: Row): Activity {
     description: asString(r.description),
     startAt: asNullableString(r.start_at),
     endAt: asNullableString(r.end_at),
+    devStartAt: asNullableString(r.dev_start_at),
+    devEndAt: asNullableString(r.dev_end_at),
+    testStartAt: asNullableString(r.test_start_at),
+    testEndAt: asNullableString(r.test_end_at),
+    onlineStartAt: asNullableString(r.online_start_at),
+    onlineEndAt: asNullableString(r.online_end_at),
     status: asString(r.status, 'planning'),
     statusAuto: r.status_auto === null || r.status_auto === undefined ? true : asBool(r.status_auto),
     attributeTemplateIds: (() => {
@@ -631,7 +656,7 @@ async function readAll(sql: SqlDatabase): Promise<Database> {
       createdAt: asString(r.created_at),
       updatedAt: asString(r.updated_at),
     })),
-    activityStatuses: statuses.length ? statuses.map(toStatusDef) : DEFAULT_ACTIVITY_STATUSES,
+    activityStatuses: statuses.length ? withSystemStatuses(statuses.map(toStatusDef)) : DEFAULT_ACTIVITY_STATUSES,
     activities: activities.map(toActivity),
     attributeDefinitions: definitions.map(toDefinition),
     attributeTemplates: attributeTemplates.map(toAttributeTemplate),
@@ -757,6 +782,20 @@ type Migration = (db: Database) => Database
 
 const migrations: Record<number, Migration> = {
   1: (db) => ({ ...db, schemaVersion: 1 }),
+  // v5：活动多阶段周期（开发 / 测试 / 上线）
+  5: (db) => ({
+    ...db,
+    schemaVersion: 5,
+    activities: db.activities.map((a) => ({
+      ...a,
+      devStartAt: a.devStartAt ?? null,
+      devEndAt: a.devEndAt ?? null,
+      testStartAt: a.testStartAt ?? null,
+      testEndAt: a.testEndAt ?? null,
+      onlineStartAt: a.onlineStartAt ?? null,
+      onlineEndAt: a.onlineEndAt ?? null,
+    })),
+  }),
   // v4：活动属性模板支持多选组合
   4: (db) => ({
     ...db,
@@ -776,7 +815,9 @@ const migrations: Record<number, Migration> = {
     schemaVersion: 3,
     businessFields: db.businessFields?.length ? db.businessFields : DEFAULT_BUSINESS_FIELDS,
     businessFieldValues: db.businessFieldValues ?? [],
-    activityStatuses: db.activityStatuses?.length ? db.activityStatuses : DEFAULT_ACTIVITY_STATUSES,
+    activityStatuses: withSystemStatuses(
+      db.activityStatuses?.length ? db.activityStatuses : DEFAULT_ACTIVITY_STATUSES,
+    ),
     activities: db.activities.map((a) => ({
       ...a,
       statusAuto: a.statusAuto ?? true,
@@ -807,13 +848,21 @@ function ensureShape(raw: Partial<Database>): Database {
         : a.attributeTemplateId
           ? [a.attributeTemplateId]
           : [],
+      devStartAt: a.devStartAt ?? null,
+      devEndAt: a.devEndAt ?? null,
+      testStartAt: a.testStartAt ?? null,
+      testEndAt: a.testEndAt ?? null,
+      onlineStartAt: a.onlineStartAt ?? null,
+      onlineEndAt: a.onlineEndAt ?? null,
     })),
     attributeDefinitions: raw.attributeDefinitions ?? [],
     attributeTemplates: raw.attributeTemplates ?? [],
     activityAttributeValues: raw.activityAttributeValues ?? [],
     businessFields: raw.businessFields?.length ? raw.businessFields : DEFAULT_BUSINESS_FIELDS,
     businessFieldValues: raw.businessFieldValues ?? [],
-    activityStatuses: raw.activityStatuses?.length ? raw.activityStatuses : DEFAULT_ACTIVITY_STATUSES,
+    activityStatuses: withSystemStatuses(
+      raw.activityStatuses?.length ? raw.activityStatuses : DEFAULT_ACTIVITY_STATUSES,
+    ),
     taskTemplates: raw.taskTemplates ?? [],
     tasks: raw.tasks ?? [],
     reminders: raw.reminders ?? [],

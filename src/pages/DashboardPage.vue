@@ -328,7 +328,13 @@ function statCards() {
                     class="thumb"
                     :style="{ background: `linear-gradient(140deg, ${businessById(act.businessId)?.color ?? '#9C7BF0'}, #b7c7ff)` }"
                   >
-                    {{ act.name.slice(0, 1) }}
+                    <img
+                      v-if="businessById(act.businessId)?.iconUrl"
+                      :src="businessById(act.businessId)!.iconUrl!"
+                      alt=""
+                      class="thumb-img"
+                    />
+                    <template v-else>{{ act.name.slice(0, 1) }}</template>
                   </span>
                   <span class="recent-main">
                     <span class="recent-title">
@@ -881,6 +887,12 @@ function statCards() {
   font-size: 16px;
   font-weight: 700;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+  overflow: hidden;
+}
+.thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .recent-main {
   flex: 1;
