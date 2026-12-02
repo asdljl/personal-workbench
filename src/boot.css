@@ -1,0 +1,102 @@
+/* 启动态样式：Vue 挂载前的首屏（与 index.html 解耦，避免 vite html-inline-proxy 路径大小写问题） */
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #f5f7fc;
+  font-family: 'Inter', -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  color: #28334d;
+}
+#app {
+  height: 100%;
+}
+/* 打开数据库期间的启动态，挂载后会被 Vue 覆盖 */
+.boot {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background:
+    radial-gradient(900px 520px at 8% -10%, rgba(196, 216, 255, 0.85), transparent 62%),
+    radial-gradient(760px 480px at 96% 4%, rgba(255, 224, 236, 0.7), transparent 62%),
+    radial-gradient(700px 480px at 78% 100%, rgba(205, 244, 231, 0.7), transparent 62%),
+    #f5f7fc;
+}
+.boot-logo {
+  width: 56px;
+  height: 56px;
+  border-radius: 18px;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: linear-gradient(140deg, #7fb2ff, #438bff 55%, #7a63f0);
+  box-shadow: 0 12px 26px rgba(67, 139, 255, 0.3);
+  animation: boot-pulse 1.6s ease-in-out infinite;
+}
+.boot-title {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.2px;
+}
+.boot-sub {
+  font-size: 12px;
+  color: #71809a;
+}
+@keyframes boot-pulse {
+  0%,
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+  50% {
+    transform: translateY(-3px);
+    opacity: 0.85;
+  }
+}
+.boot-error {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.boot-error-card {
+  max-width: 460px;
+  padding: 26px;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 18px 44px rgba(45, 62, 94, 0.14);
+}
+.boot-error-card h1 {
+  margin: 0 0 8px;
+  font-size: 17px;
+}
+.boot-error-card p {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #71809a;
+}
+.boot-error-card pre {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(240, 100, 100, 0.1);
+  color: #d64d4d;
+  font-size: 11.5px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.boot-error-card button {
+  height: 36px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #63a2ff, #438bff);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}

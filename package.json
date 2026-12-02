@@ -23,12 +23,12 @@
     "release:publish": "node scripts/publish-github-release.cjs"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.1.1",
+    "@tauri-apps/api": "2.12.5",
     "@tauri-apps/plugin-autostart": "^2.7.0",
     "@tauri-apps/plugin-notification": "^2.2.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-shell": "^2.6.0",
-    "@tauri-apps/plugin-sql": "^2.6.0",
+    "@tauri-apps/plugin-sql": "2.6.0",
     "@tauri-apps/plugin-updater": "^2.14.1",
     "vue": "^3.5.13"
   },
@@ -36,6 +36,7 @@
     "@tauri-apps/cli": "^2.1.0",
     "@vitejs/plugin-vue": "^5.2.1",
     "jsdom": "^31.0.1",
+    "rollup": "^4.68.4",
     "typescript": "~5.6.3",
     "vite": "^6.0.5",
     "vitest": "^3.2.4",
