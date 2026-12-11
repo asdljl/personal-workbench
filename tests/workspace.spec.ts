@@ -20,6 +20,8 @@ import {
   initWorkspace,
   logsOfTask,
   phaseCountdowns,
+  phaseBoard,
+  phaseBoardTotal,
   refreshClock,
   remindersOfTask,
   resetActivityStatusToAuto,
@@ -253,8 +255,18 @@ describe('可配置活动状态', () => {
   it('按开发/测试/上线阶段时间推导状态', () => {
     // 示例数据：春日狂欢当前处于上线周期
     expect(activityState(activityById('act_spring')!)).toBe('online')
-    // 圣诞派对当前处于开发周期
-    expect(activityState(activityById('act_christmas')!)).toBe('developing')
+    // 新年庆典当前处于开发周期，圣诞派对当前处于测试周期
+    expect(activityState(activityById('act_newyear')!)).toBe('developing')
+    expect(activityState(activityById('act_christmas')!)).toBe('testing')
+
+    // 首页「当前阶段」看板按状态分组
+    const board = Object.fromEntries(phaseBoard.value.map((col) => [col.key, col]))
+    expect(board.developing.items.map((i) => i.activityId)).toContain('act_newyear')
+    expect(board.testing.items.map((i) => i.activityId)).toContain('act_christmas')
+    expect(board.online.items.map((i) => i.activityId)).toContain('act_spring')
+    expect(phaseBoardTotal.value).toBe(
+      board.developing.items.length + board.testing.items.length + board.online.items.length,
+    )
 
     const created = createActivity({
       activity: {

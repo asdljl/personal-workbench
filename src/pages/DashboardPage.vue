@@ -25,6 +25,8 @@ import {
   displayStatus,
   loadExampleData,
   nowTick,
+  phaseBoard,
+  phaseBoardTotal,
   phaseCountdowns,
   reminderBuckets,
   setTaskStatus,
@@ -88,6 +90,14 @@ const phaseColumns = computed(() => [
 ])
 
 const phaseWindowHint = computed(() => `未来 ${PHASE_SOON_DAYS} 天`)
+
+/** 当前阶段剩余天数文案 */
+function phaseLeftText(days: number | null) {
+  if (days === null) return '未设结束'
+  if (days < 0) return `超期 ${-days} 天`
+  if (days === 0) return '今天结束'
+  return `剩 ${days} 天`
+}
 
 /** 空库首次启动：没有任何业务/活动/任务时给出上手引导 */
 const isEmptyWorkspace = computed(
@@ -271,24 +281,77 @@ function statCards() {
         </button>
       </div>
 
-      <div class="phase-lists">
-        <div v-for="col in phaseColumns" :key="col.key" class="phase-col">
-          <div class="phase-col-head">
-            <span class="phase-dot" :class="col.key" />
-            {{ col.title }}
-            <em>{{ phaseWindowHint }}</em>
+      <!-- 当前阶段：开发中 / 测试中 / 上线中 -->
+      <div class="phase-block">
+        <div class="phase-block-head">
+          <span class="phase-block-title">当前阶段</span>
+          <em v-if="phaseBoardTotal">共 {{ phaseBoardTotal }} 个进行中</em>
+          <em v-else>暂时没有处于阶段内的活动</em>
+        </div>
+        <div class="phase-columns">
+          <div v-for="col in phaseBoard" :key="col.key" class="phase-col">
+            <div class="phase-col-head">
+              <span class="phase-dot" :class="col.key" />
+              {{ col.label }}
+              <b v-if="col.items.length" class="phase-col-count">{{ col.items.length }}</b>
+            </div>
+            <ul v-if="col.items.length" class="phase-list">
+              <li v-for="item in col.items" :key="item.activityId">
+                <button class="phase-row" @click="openActivity(item.activityId)">
+                  <span
+                    class="phase-biz"
+                    :style="{
+                      background: `linear-gradient(140deg, ${businessById(item.businessId)?.color ?? '#9C7BF0'}, #c3d2ff)`,
+                    }"
+                  >
+                    <img
+                      v-if="businessById(item.businessId)?.iconUrl"
+                      :src="businessById(item.businessId)!.iconUrl!"
+                      alt=""
+                      class="phase-biz-img"
+                    />
+                    <template v-else>{{ item.name.slice(0, 1) }}</template>
+                  </span>
+                  <span class="phase-name">{{ item.name }}</span>
+                  <span
+                    class="phase-days"
+                    :class="{ soon: item.daysLeft !== null && item.daysLeft <= 2 }"
+                  >
+                    {{ phaseLeftText(item.daysLeft) }}
+                  </span>
+                </button>
+              </li>
+            </ul>
+            <p v-else class="phase-empty">暂无</p>
           </div>
-          <ul v-if="col.items.length" class="phase-list">
-            <li v-for="item in col.items" :key="item.activityId">
-              <button class="phase-row" @click="openActivity(item.activityId)">
-                <span class="phase-name">{{ item.name }}</span>
-                <span class="phase-days" :class="{ soon: item.days <= 3 }">
-                  {{ item.days === 0 ? '今天' : `${item.days} 天后` }}
-                </span>
-              </button>
-            </li>
-          </ul>
-          <p v-else class="phase-empty">暂无</p>
+        </div>
+      </div>
+
+      <!-- 即将到来 -->
+      <div class="phase-block">
+        <div class="phase-block-head">
+          <span class="phase-block-title">即将到来</span>
+          <em>{{ phaseWindowHint }}</em>
+        </div>
+        <div class="phase-columns">
+          <div v-for="col in phaseColumns" :key="col.key" class="phase-col">
+            <div class="phase-col-head">
+              <span class="phase-dot" :class="col.key" />
+              {{ col.title }}
+              <b v-if="col.items.length" class="phase-col-count">{{ col.items.length }}</b>
+            </div>
+            <ul v-if="col.items.length" class="phase-list">
+              <li v-for="item in col.items" :key="item.activityId">
+                <button class="phase-row" @click="openActivity(item.activityId)">
+                  <span class="phase-name">{{ item.name }}</span>
+                  <span class="phase-days" :class="{ soon: item.days <= 3 }">
+                    {{ item.days === 0 ? '今天' : `${item.days} 天后` }}
+                  </span>
+                </button>
+              </li>
+            </ul>
+            <p v-else class="phase-empty">暂无</p>
+          </div>
         </div>
       </div>
     </section>
@@ -781,12 +844,34 @@ function statCards() {
   white-space: nowrap;
 }
 
-.phase-lists {
+.phase-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.phase-block-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.phase-block-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: 0.2px;
+}
+.phase-block-head em {
+  font-style: normal;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  margin-left: auto;
+}
+.phase-columns {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
-  border-top: 1px solid var(--border);
-  padding-top: 12px;
 }
 .phase-col-head {
   display: flex;
@@ -803,10 +888,44 @@ function statCards() {
   color: var(--text-tertiary);
   margin-left: auto;
 }
+.phase-col-count {
+  margin-left: auto;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: rgba(45, 62, 94, 0.07);
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.phase-biz {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 6px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+}
+.phase-biz-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .phase-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
+}
+.phase-dot.developing {
+  background: #e08a2e;
 }
 .phase-dot.test {
   background: #8a6bf0;
@@ -1520,7 +1639,7 @@ function statCards() {
     grid-template-columns: repeat(2, 1fr);
   }
   .phase-countdown,
-  .phase-lists {
+  .phase-columns {
     grid-template-columns: 1fr;
   }
 }

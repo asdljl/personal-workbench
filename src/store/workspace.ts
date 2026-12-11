@@ -664,6 +664,70 @@ export const soonToOnline = computed(() => upcomingPhaseItems('online'))
 /** 即将下线的活动（上线结束时间临近） */
 export const soonToOffline = computed(() => upcomingPhaseItems('offline'))
 
+/** 当前正在进行的阶段（首页"当前阶段"看板） */
+export type ActivePhaseKey = 'developing' | 'testing' | 'online'
+
+export interface PhaseBoardItem {
+  activityId: string
+  name: string
+  businessId: string | null
+  /** 当前阶段的起止（缺结束时间时为 null） */
+  startAt: string | null
+  endAt: string | null
+  /** 距阶段结束的自然日差：0 表示今天结束，负数表示已超过结束时间，null 表示未设结束时间 */
+  daysLeft: number | null
+}
+
+export interface PhaseBoardColumn {
+  key: ActivePhaseKey
+  label: string
+  items: PhaseBoardItem[]
+}
+
+const PHASE_BOARD_META: { key: ActivePhaseKey; label: string }[] = [
+  { key: 'developing', label: '开发中' },
+  { key: 'testing', label: '测试中' },
+  { key: 'online', label: '上线中' },
+]
+
+/**
+ * 按当前状态把活动分到 开发中 / 测试中 / 上线中 三列。
+ * 只统计手动状态为归档/取消之外、且自动推导落在阶段内的活动；每列按阶段结束时间从近到远排序。
+ */
+export const phaseBoard = computed<PhaseBoardColumn[]>(() => {
+  const grouped = new Map<string, PhaseBoardItem[]>()
+  for (const a of phaseTrackedActivities()) {
+    const shown = activityState(a)
+    if (shown !== 'developing' && shown !== 'testing' && shown !== 'online') continue
+    const ranges = phaseRanges(a)
+    const win = shown === 'developing' ? ranges.dev : shown === 'testing' ? ranges.test : ranges.online
+    const bucket = grouped.get(shown) ?? []
+    bucket.push({
+      activityId: a.id,
+      name: a.name,
+      businessId: a.businessId,
+      startAt: win.startAt,
+      endAt: win.endAt,
+      daysLeft: daysUntil(win.endAt),
+    })
+    grouped.set(shown, bucket)
+  }
+  return PHASE_BOARD_META.map(({ key, label }) => ({
+    key,
+    label,
+    items: (grouped.get(key) ?? []).sort((x, y) => {
+      const xt = x.endAt ? new Date(x.endAt).getTime() : Number.MAX_SAFE_INTEGER
+      const yt = y.endAt ? new Date(y.endAt).getTime() : Number.MAX_SAFE_INTEGER
+      return xt - yt
+    }),
+  }))
+})
+
+/** 当前阶段活动的合计，用于卡片标题 */
+export const phaseBoardTotal = computed(() =>
+  phaseBoard.value.reduce((sum, col) => sum + col.items.length, 0),
+)
+
 /* ------------------------------------------------------------------ *
  * 提醒中心分组
  * ------------------------------------------------------------------ */
