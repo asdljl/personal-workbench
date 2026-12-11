@@ -269,7 +269,10 @@ function statCards() {
           :class="`tone-${c.key}`"
           @click="c.activityId ? openActivity(c.activityId) : goActivities()"
         >
-          <span class="count-label">距{{ c.label }}</span>
+          <span class="count-label">
+            <i class="count-dot" />
+            距{{ c.label }}
+          </span>
           <span v-if="c.days !== null" class="count-value">
             <strong>{{ c.days }}</strong><em>天</em>
           </span>
@@ -282,17 +285,17 @@ function statCards() {
       </div>
 
       <!-- 当前阶段：开发中 / 测试中 / 上线中 -->
-      <div class="phase-block">
+      <div class="phase-block now">
         <div class="phase-block-head">
           <span class="phase-block-title">当前阶段</span>
           <em v-if="phaseBoardTotal">共 {{ phaseBoardTotal }} 个进行中</em>
           <em v-else>暂时没有处于阶段内的活动</em>
         </div>
         <div class="phase-columns">
-          <div v-for="col in phaseBoard" :key="col.key" class="phase-col">
+          <div v-for="col in phaseBoard" :key="col.key" class="phase-col" :class="col.key">
             <div class="phase-col-head">
-              <span class="phase-dot" :class="col.key" />
-              {{ col.label }}
+              <span class="phase-dot" />
+              <span class="phase-col-label">{{ col.label }}</span>
               <b v-if="col.items.length" class="phase-col-count">{{ col.items.length }}</b>
             </div>
             <ul v-if="col.items.length" class="phase-list">
@@ -328,16 +331,16 @@ function statCards() {
       </div>
 
       <!-- 即将到来 -->
-      <div class="phase-block">
+      <div class="phase-block soon">
         <div class="phase-block-head">
           <span class="phase-block-title">即将到来</span>
           <em>{{ phaseWindowHint }}</em>
         </div>
         <div class="phase-columns">
-          <div v-for="col in phaseColumns" :key="col.key" class="phase-col">
+          <div v-for="col in phaseColumns" :key="col.key" class="phase-col" :class="col.key">
             <div class="phase-col-head">
-              <span class="phase-dot" :class="col.key" />
-              {{ col.title }}
+              <span class="phase-dot" />
+              <span class="phase-col-label">{{ col.title }}</span>
               <b v-if="col.items.length" class="phase-col-count">{{ col.items.length }}</b>
             </div>
             <ul v-if="col.items.length" class="phase-list">
@@ -770,12 +773,12 @@ function statCards() {
   white-space: nowrap;
 }
 
-/* 阶段倒计时 */
+/* 阶段推进 */
 .phase-card {
   padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 .phase-countdown {
   display: grid;
@@ -783,34 +786,60 @@ function statCards() {
   gap: 10px;
 }
 .count-tile {
+  --tone: #438bff;
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   align-items: flex-start;
   text-align: left;
-  padding: 12px 14px;
-  border-radius: var(--r-lg);
-  border: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.66);
+  padding: 15px 14px 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-soft);
+  background: var(--surface-solid);
+  overflow: hidden;
   transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+/* 顶部色条：三块之间一眼可分 */
+.count-tile::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 3px;
+  background: var(--tone);
 }
 .count-tile:hover {
   transform: translateY(-1px);
-  box-shadow: 0 10px 22px rgba(45, 62, 94, 0.1);
+  box-shadow: 0 10px 22px rgba(45, 62, 94, 0.12);
 }
 .count-tile.tone-dev {
-  background: linear-gradient(140deg, rgba(255, 236, 214, 0.85), rgba(255, 255, 255, 0.7));
+  --tone: #cf7a1f;
+  background: linear-gradient(155deg, #fff4e6, #ffffff 78%);
+  border-color: rgba(207, 122, 31, 0.28);
 }
 .count-tile.tone-test {
-  background: linear-gradient(140deg, rgba(233, 226, 255, 0.9), rgba(255, 255, 255, 0.7));
+  --tone: #7550e6;
+  background: linear-gradient(155deg, #f2ecff, #ffffff 78%);
+  border-color: rgba(117, 80, 230, 0.26);
 }
 .count-tile.tone-online {
-  background: linear-gradient(140deg, rgba(213, 245, 231, 0.9), rgba(255, 255, 255, 0.7));
+  --tone: #1c9469;
+  background: linear-gradient(155deg, #e6f9f0, #ffffff 78%);
+  border-color: rgba(28, 148, 105, 0.26);
 }
 .count-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   font-size: 11px;
   font-weight: 600;
   color: var(--text-secondary);
+}
+.count-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tone);
 }
 .count-value {
   display: flex;
@@ -818,10 +847,11 @@ function statCards() {
   gap: 3px;
 }
 .count-value strong {
-  font-size: 26px;
+  font-size: 28px;
   font-weight: 700;
-  line-height: 1.1;
-  letter-spacing: -0.5px;
+  line-height: 1.05;
+  letter-spacing: -0.6px;
+  color: var(--tone);
   font-variant-numeric: tabular-nums;
 }
 .count-value em {
@@ -833,7 +863,7 @@ function statCards() {
   font-size: 13px;
   font-weight: 600;
   color: var(--text-tertiary);
-  padding: 6px 0 4px;
+  padding: 8px 0 6px;
 }
 .count-foot {
   width: 100%;
@@ -844,23 +874,46 @@ function statCards() {
   white-space: nowrap;
 }
 
+/* 两个分区用不同底色/边框区分：当前阶段=实线白卡，即将到来=浅底虚线 */
 .phase-block {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  border-top: 1px solid var(--border);
-  padding-top: 12px;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--r-md);
+  border: 1px solid rgba(40, 51, 77, 0.08);
+  background: var(--surface-solid);
+  box-shadow: 0 1px 2px rgba(45, 62, 94, 0.04);
+}
+.phase-block.soon {
+  background: rgba(245, 248, 254, 0.72);
+  border-style: dashed;
+  border-color: rgba(40, 51, 77, 0.12);
+  box-shadow: none;
 }
 .phase-block-head {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 8px;
 }
 .phase-block-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   font-size: 12px;
   font-weight: 700;
   color: var(--text-primary);
   letter-spacing: 0.2px;
+}
+.phase-block-title::before {
+  content: '';
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--primary);
+}
+.phase-block.soon .phase-block-title::before {
+  background: var(--text-tertiary);
 }
 .phase-block-head em {
   font-style: normal;
@@ -871,22 +924,68 @@ function statCards() {
 .phase-columns {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
+  gap: 8px;
+}
+.phase-col {
+  --tone: #98a2b8;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 9px 10px 10px 13px;
+  border-radius: var(--r-sm);
+  border: 1px solid rgba(40, 51, 77, 0.07);
+  background: rgba(248, 250, 254, 0.8);
+  overflow: hidden;
+}
+/* 左色条：三列各自的阶段色 */
+.phase-col::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--tone);
+}
+.phase-col.developing {
+  --tone: #cf7a1f;
+  background: rgba(255, 247, 237, 0.92);
+  border-color: rgba(207, 122, 31, 0.16);
+}
+.phase-col.testing,
+.phase-col.test {
+  --tone: #7550e6;
+  background: rgba(246, 242, 255, 0.92);
+  border-color: rgba(117, 80, 230, 0.16);
+}
+.phase-col.online {
+  --tone: #1c9469;
+  background: rgba(240, 251, 246, 0.92);
+  border-color: rgba(28, 148, 105, 0.16);
+}
+.phase-col.offline {
+  --tone: #8f9db5;
+  background: rgba(247, 249, 253, 0.92);
+  border-color: rgba(143, 157, 181, 0.18);
+}
+.phase-block.soon .phase-col {
+  background: rgba(255, 255, 255, 0.66);
 }
 .phase-col-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
+  color: var(--text-primary);
   margin-bottom: 6px;
 }
-.phase-col-head em {
-  font-style: normal;
-  font-size: 10px;
-  font-weight: 500;
-  color: var(--text-tertiary);
-  margin-left: auto;
+.phase-col-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .phase-col-count {
   margin-left: auto;
@@ -894,9 +993,9 @@ function statCards() {
   height: 16px;
   padding: 0 5px;
   border-radius: 8px;
-  background: rgba(45, 62, 94, 0.07);
-  color: var(--text-secondary);
-  font-size: 10px;
+  background: var(--tone);
+  color: #fff;
+  font-size: 9.5px;
   font-weight: 700;
   line-height: 16px;
   text-align: center;
@@ -920,21 +1019,11 @@ function statCards() {
   object-fit: cover;
 }
 .phase-dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
+  flex: none;
   border-radius: 50%;
-}
-.phase-dot.developing {
-  background: #e08a2e;
-}
-.phase-dot.test {
-  background: #8a6bf0;
-}
-.phase-dot.online {
-  background: #2fb27c;
-}
-.phase-dot.offline {
-  background: #98a2b8;
+  background: var(--tone);
 }
 .phase-list {
   display: flex;
@@ -945,14 +1034,15 @@ function statCards() {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border-radius: 10px;
+  gap: 7px;
+  padding: 5px 6px;
+  border-radius: 8px;
   text-align: left;
-  transition: background 0.14s ease;
+  transition: background 0.14s ease, box-shadow 0.14s ease;
 }
 .phase-row:hover {
-  background: rgba(255, 255, 255, 0.75);
+  background: rgba(255, 255, 255, 0.95);
+  box-shadow: 0 2px 8px rgba(45, 62, 94, 0.07);
 }
 .phase-name {
   flex: 1;
@@ -973,9 +1063,11 @@ function statCards() {
   font-weight: 600;
 }
 .phase-empty {
+  margin: 2px 0 0;
+  padding: 9px 6px;
+  text-align: center;
   font-size: 11px;
   color: var(--text-tertiary);
-  padding: 4px 8px;
 }
 
 .dash-grid {
