@@ -19,6 +19,8 @@ import {
   deleteTaskTemplate,
   initWorkspace,
   logsOfTask,
+  phaseCountdowns,
+  refreshClock,
   remindersOfTask,
   resetActivityStatusToAuto,
   saveTaskTemplate,
@@ -26,6 +28,9 @@ import {
   setBusinessStatus,
   setPreferences,
   setTaskStatus,
+  soonToOffline,
+  soonToOnline,
+  soonToTest,
   state,
   stats,
   taskById,
@@ -44,6 +49,8 @@ beforeEach(async () => {
   await initWorkspace()
   await resetDatabase()
   await initWorkspace()
+  // 用例可能把时钟拨到任意时刻，每个用例开始前回到真实时间
+  refreshClock()
 })
 
 describe('全新安装', () => {
@@ -308,6 +315,155 @@ describe('可配置活动状态', () => {
     })
     // 所有阶段结束后 → 已下线
     expect(activityState(activityById(created.id)!)).toBe('offline')
+  })
+})
+
+describe('活动状态随时间自动推进', () => {
+  const MIN = 60_000
+
+  afterEach(() => refreshClock())
+
+  /** 相对当前时间 N 天后的中午，保证按自然日计算稳定 */
+  function plusDays(days: number) {
+    const d = new Date(Date.now() + days * DAY)
+    d.setHours(12, 0, 0, 0)
+    return d.toISOString()
+  }
+
+  it('无需重新保存，到测试/上线/结束时间后状态自动切换', () => {
+    const now = Date.now()
+    const activity = createActivity({
+      activity: {
+        name: '时钟推进验证',
+        businessId: null,
+        description: '',
+        startAt: new Date(now - 10 * DAY).toISOString(),
+        endAt: new Date(now + 7200 * 1000).toISOString(),
+        devStartAt: new Date(now - 10 * DAY).toISOString(),
+        devEndAt: new Date(now + MIN).toISOString(),
+        testStartAt: new Date(now + MIN).toISOString(),
+        testEndAt: new Date(now + 60 * MIN).toISOString(),
+        onlineStartAt: new Date(now + 60 * MIN).toISOString(),
+        onlineEndAt: new Date(now + 120 * MIN).toISOString(),
+        status: 'planning',
+        statusAuto: true,
+        attributeTemplateIds: [],
+      },
+      attributeValues: {},
+      selections: [],
+    })
+
+    const shown = () => activityState(activityById(activity.id)!)
+
+    refreshClock(now)
+    expect(shown()).toBe('developing')
+
+    // 一分钟后进入测试阶段：不重新保存活动，状态也会变
+    refreshClock(now + 2 * MIN)
+    expect(shown()).toBe('testing')
+
+    refreshClock(now + 61 * MIN)
+    expect(shown()).toBe('online')
+
+    refreshClock(now + 121 * MIN)
+    expect(shown()).toBe('offline')
+  })
+
+  it('阶段只填开始时间时，按 开发 → 测试 → 上线 依次延续', () => {
+    const now = Date.now()
+    const activity = createActivity({
+      activity: {
+        name: '阶段衔接验证',
+        businessId: null,
+        description: '',
+        startAt: null,
+        endAt: null,
+        devStartAt: new Date(now - 2 * DAY).toISOString(),
+        devEndAt: null,
+        testStartAt: new Date(now + DAY).toISOString(),
+        testEndAt: null,
+        onlineStartAt: new Date(now + 3 * DAY).toISOString(),
+        onlineEndAt: null,
+        status: 'planning',
+        statusAuto: true,
+        attributeTemplateIds: [],
+      },
+      attributeValues: {},
+      selections: [],
+    })
+
+    const shown = () => activityState(activityById(activity.id)!)
+
+    refreshClock(now)
+    expect(shown()).toBe('developing')
+
+    refreshClock(now + DAY + MIN)
+    expect(shown()).toBe('testing')
+
+    refreshClock(now + 3 * DAY + MIN)
+    expect(shown()).toBe('online')
+  })
+
+  it('首页倒计时取最近一个未开始的阶段，并列出即将测试/上线/下线的活动', () => {
+    const now = Date.now()
+    refreshClock(now)
+
+    const activity = createActivity({
+      activity: {
+        name: '倒计时验证活动',
+        businessId: null,
+        description: '',
+        startAt: plusDays(-1),
+        endAt: plusDays(9),
+        devStartAt: plusDays(1),
+        devEndAt: plusDays(2),
+        testStartAt: plusDays(3),
+        testEndAt: plusDays(5),
+        onlineStartAt: plusDays(6),
+        onlineEndAt: plusDays(9),
+        status: 'planning',
+        statusAuto: true,
+        attributeTemplateIds: [],
+      },
+      attributeValues: {},
+      selections: [],
+    })
+
+    const countdown = Object.fromEntries(phaseCountdowns.value.map((c) => [c.key, c]))
+    expect(countdown.dev.days).toBe(1)
+    expect(countdown.test.days).toBe(3)
+    expect(countdown.online.days).toBe(6)
+    expect(countdown.dev.activityId).toBe(activity.id)
+    expect(countdown.test.activityId).toBe(activity.id)
+    expect(countdown.online.activityId).toBe(activity.id)
+
+    expect(soonToTest.value.some((i) => i.activityId === activity.id && i.days === 3)).toBe(true)
+    expect(soonToOnline.value.some((i) => i.activityId === activity.id && i.days === 6)).toBe(true)
+    expect(soonToOffline.value.some((i) => i.activityId === activity.id && i.days === 9)).toBe(true)
+  })
+
+  it('只有总周期的老活动按上线倒计时，结束时间作为下线时间', () => {
+    refreshClock(Date.now())
+
+    const legacy = createActivity({
+      activity: {
+        name: '老数据倒计时',
+        businessId: null,
+        description: '',
+        startAt: plusDays(2),
+        endAt: plusDays(4),
+        status: 'planning',
+        statusAuto: true,
+        attributeTemplateIds: [],
+      },
+      attributeValues: {},
+      selections: [],
+    })
+
+    const online = phaseCountdowns.value.find((c) => c.key === 'online')!
+    expect(online.days).toBe(2)
+    expect(online.activityId).toBe(legacy.id)
+    expect(soonToOffline.value.some((i) => i.activityId === legacy.id && i.days === 4)).toBe(true)
   })
 })
 

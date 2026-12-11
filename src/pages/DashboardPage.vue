@@ -18,12 +18,19 @@ import {
   editTemplate,
 } from '../composables/useNavigation'
 import {
+  PHASE_SOON_DAYS,
   activityProgress,
+  activityState,
   businessById,
   displayStatus,
   loadExampleData,
+  nowTick,
+  phaseCountdowns,
   reminderBuckets,
   setTaskStatus,
+  soonToOffline,
+  soonToOnline,
+  soonToTest,
   state,
   stats,
   todayTaskList,
@@ -70,6 +77,18 @@ const recentReminders = computed(() => {
   return rows.slice(0, 3)
 })
 
+/** 跟随全局时钟的“今天”，跨天/唤醒后自动校准 */
+const today = computed(() => new Date(nowTick.value))
+
+/** 阶段推进三列：即将测试 / 即将上线 / 即将下线 */
+const phaseColumns = computed(() => [
+  { key: 'test' as const, title: '即将测试', items: soonToTest.value },
+  { key: 'online' as const, title: '即将上线', items: soonToOnline.value },
+  { key: 'offline' as const, title: '即将下线', items: soonToOffline.value },
+])
+
+const phaseWindowHint = computed(() => `未来 ${PHASE_SOON_DAYS} 天`)
+
 /** 空库首次启动：没有任何业务/活动/任务时给出上手引导 */
 const isEmptyWorkspace = computed(
   () => state.businesses.length === 0 && state.activities.length === 0 && state.tasks.length === 0,
@@ -96,7 +115,7 @@ const reminderLabel = (at: string) => {
 
 const greetingText = computed(() => `${greeting()}`)
 const todayText = computed(
-  () => `${now.getMonth() + 1} 月 ${now.getDate()} 日 · ${weekdayCN(now)}`,
+  () => `${today.value.getMonth() + 1} 月 ${today.value.getDate()} 日 · ${weekdayCN(today.value)}`,
 )
 
 function complete(taskId: string, name: string) {
@@ -225,6 +244,55 @@ function statCards() {
       </button>
     </section>
 
+    <!-- 阶段倒计时 + 近期阶段 -->
+    <section class="glass card phase-card" aria-label="阶段倒计时">
+      <div class="card-head">
+        <div class="card-title">阶段推进</div>
+        <span class="card-sub">按活动的开发 / 测试 / 上线时间自动换算</span>
+      </div>
+
+      <div class="phase-countdown">
+        <button
+          v-for="c in phaseCountdowns"
+          :key="c.key"
+          class="count-tile"
+          :class="`tone-${c.key}`"
+          @click="c.activityId ? openActivity(c.activityId) : goActivities()"
+        >
+          <span class="count-label">距{{ c.label }}</span>
+          <span v-if="c.days !== null" class="count-value">
+            <strong>{{ c.days }}</strong><em>天</em>
+          </span>
+          <span v-else class="count-value empty">暂无计划</span>
+          <span class="count-foot">
+            <template v-if="c.activityName">{{ c.activityName }} · {{ formatDate(c.at) }}</template>
+            <template v-else>还没有排期</template>
+          </span>
+        </button>
+      </div>
+
+      <div class="phase-lists">
+        <div v-for="col in phaseColumns" :key="col.key" class="phase-col">
+          <div class="phase-col-head">
+            <span class="phase-dot" :class="col.key" />
+            {{ col.title }}
+            <em>{{ phaseWindowHint }}</em>
+          </div>
+          <ul v-if="col.items.length" class="phase-list">
+            <li v-for="item in col.items" :key="item.activityId">
+              <button class="phase-row" @click="openActivity(item.activityId)">
+                <span class="phase-name">{{ item.name }}</span>
+                <span class="phase-days" :class="{ soon: item.days <= 3 }">
+                  {{ item.days === 0 ? '今天' : `${item.days} 天后` }}
+                </span>
+              </button>
+            </li>
+          </ul>
+          <p v-else class="phase-empty">暂无</p>
+        </div>
+      </div>
+    </section>
+
     <div class="dash-grid">
       <div class="left-stack">
         <!-- 完成率 + 趋势 -->
@@ -339,7 +407,7 @@ function statCards() {
                   <span class="recent-main">
                     <span class="recent-title">
                       {{ act.name }}
-                      <StatusPill :status="act.status" />
+                      <StatusPill :status="activityState(act)" />
                     </span>
                     <span class="recent-sub">
                       {{ formatDate(act.startAt) }} - {{ formatDate(act.endAt) }} ·
@@ -637,6 +705,158 @@ function statCards() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 阶段倒计时 */
+.phase-card {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.phase-countdown {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.count-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  align-items: flex-start;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.66);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+.count-tile:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 22px rgba(45, 62, 94, 0.1);
+}
+.count-tile.tone-dev {
+  background: linear-gradient(140deg, rgba(255, 236, 214, 0.85), rgba(255, 255, 255, 0.7));
+}
+.count-tile.tone-test {
+  background: linear-gradient(140deg, rgba(233, 226, 255, 0.9), rgba(255, 255, 255, 0.7));
+}
+.count-tile.tone-online {
+  background: linear-gradient(140deg, rgba(213, 245, 231, 0.9), rgba(255, 255, 255, 0.7));
+}
+.count-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.count-value {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+}
+.count-value strong {
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.5px;
+  font-variant-numeric: tabular-nums;
+}
+.count-value em {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.count-value.empty {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  padding: 6px 0 4px;
+}
+.count-foot {
+  width: 100%;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phase-lists {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+.phase-col-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.phase-col-head em {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  margin-left: auto;
+}
+.phase-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.phase-dot.test {
+  background: #8a6bf0;
+}
+.phase-dot.online {
+  background: #2fb27c;
+}
+.phase-dot.offline {
+  background: #98a2b8;
+}
+.phase-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.phase-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  text-align: left;
+  transition: background 0.14s ease;
+}
+.phase-row:hover {
+  background: rgba(255, 255, 255, 0.75);
+}
+.phase-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.phase-days {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.phase-days.soon {
+  color: #d97706;
+  font-weight: 600;
+}
+.phase-empty {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  padding: 4px 8px;
 }
 
 .dash-grid {
@@ -1298,6 +1518,10 @@ function statCards() {
   }
   .quick-grid {
     grid-template-columns: repeat(2, 1fr);
+  }
+  .phase-countdown,
+  .phase-lists {
+    grid-template-columns: 1fr;
   }
 }
 </style>

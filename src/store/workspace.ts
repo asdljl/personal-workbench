@@ -23,7 +23,7 @@ import type {
 } from '../types'
 import { createEmptyDatabase, initDatabase, persistDatabase, resetDatabase } from '../data/db'
 import { postWebhook } from '../data/webhook'
-import { addDays, dateKey, endOfDay, inRange, startOfDay } from '../utils/date'
+import { addDays, dateKey, endOfDay, startOfDay } from '../utils/date'
 
 const db = reactive<Database>(createEmptyDatabase())
 
@@ -51,6 +51,32 @@ const uid = (prefix: string) =>
   `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
 
 const stamp = () => new Date().toISOString()
+
+/* ------------------------------------------------------------------ *
+ * 时钟：让“按时间推导”的状态与倒计时随当前时间自动刷新
+ * ------------------------------------------------------------------ */
+
+/** 全局时间刻度；activityState / 统计 / 倒计时都读它，时间一到会自动重算 */
+export const nowTick = ref(Date.now())
+
+/** 手动校准时间刻度（供启动、回到前台、测试使用） */
+export function refreshClock(value: number = Date.now()) {
+  nowTick.value = value
+}
+
+let clockTimer: ReturnType<typeof setInterval> | null = null
+
+/** 启动定时刷新；应用挂载后调用一次，重复调用无副作用 */
+export function startClock(intervalMs = 30_000) {
+  if (typeof window === 'undefined' || clockTimer !== null) return
+  clockTimer = window.setInterval(() => refreshClock(), intervalMs)
+  // 睡眠/切换标签页后定时器会被节流，回到前台时立即校准一次
+  const sync = () => refreshClock()
+  window.addEventListener('focus', sync)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') sync()
+  })
+}
 
 /* ------------------------------------------------------------------ *
  * 基础查询
@@ -142,7 +168,8 @@ export function templatesForBusiness(businessId: string | null): TaskTemplate[] 
 
 export function isOverdue(task: ActivityTask): boolean {
   if (task.status === 'done' || task.status === 'cancelled') return false
-  return Boolean(task.dueAt && new Date(task.dueAt).getTime() < Date.now())
+  // 读时间刻度：逾期状态也会随时间自动刷新
+  return Boolean(task.dueAt && new Date(task.dueAt).getTime() < nowTick.value)
 }
 
 export type DisplayStatus = TaskStatus | 'overdue'
@@ -191,13 +218,27 @@ export interface ActivityTimeWindows {
   onlineEndAt: string | null
 }
 
+function toMs(v: string | null): number | null {
+  if (!v) return null
+  const t = new Date(v).getTime()
+  return Number.isNaN(t) ? null : t
+}
+
+/** 判断时间点是否落在 [start, end] 内；null 表示该侧无边界 */
+function inWindow(nowMs: number, start: number | null, end: number | null): boolean {
+  if (start !== null && nowMs < start) return false
+  if (end !== null && nowMs > end) return false
+  return true
+}
+
 /**
- * 按时间窗口推导活动状态。
- * - 配置了阶段时间时：开发中 / 测试中 / 上线中 / 已下线（结束后）/ 筹备中（开始前）
- * - 仅有总周期时：保持旧逻辑 筹备中 / 进行中 / 已结束
+ * 按时间窗口推导活动状态（纯函数，传入 now 便于测试）。
+ * - 配置了阶段时间：筹备中 → 开发中 → 测试中 → 上线中 → 已下线
+ *   - 阶段只填开始时间时，默认延续到下一阶段开始（开发→测试→上线），再以总周期结束时间兜底
+ *   - 阶段之间存在空档时，保持已开启的最靠后阶段
+ * - 仅配置总周期：筹备中 / 进行中 / 已结束
  */
 export function deriveStatusFromTimes(w: ActivityTimeWindows, now: Date = new Date()): string {
-  const ts = (v: string | null) => (v ? new Date(v).getTime() : null)
   const nowMs = now.getTime()
   const hasPhases = !!(
     w.devStartAt ||
@@ -209,44 +250,51 @@ export function deriveStatusFromTimes(w: ActivityTimeWindows, now: Date = new Da
   )
 
   if (hasPhases) {
-    // 命中的阶段窗口优先（重叠时按 上线 > 测试 > 开发）
-    if (inRange(now, w.onlineStartAt, w.onlineEndAt)) return 'online'
-    if (inRange(now, w.testStartAt, w.testEndAt)) return 'testing'
-    if (inRange(now, w.devStartAt, w.devEndAt)) return 'developing'
+    const totalEnd = toMs(w.endAt)
+    const onlineStart = toMs(w.onlineStartAt)
+    const onlineEnd = toMs(w.onlineEndAt) ?? totalEnd
+    const testStart = toMs(w.testStartAt)
+    const testEnd = toMs(w.testEndAt) ?? onlineStart
+    const devStart = toMs(w.devStartAt)
+    const devEnd = toMs(w.devEndAt) ?? testStart
 
-    const phaseEnds = [w.onlineEndAt, w.testEndAt, w.devEndAt].map(ts).filter((v): v is number => v !== null)
+    // 命中阶段窗口优先（窗口重叠时按 上线 > 测试 > 开发）
+    if (inWindow(nowMs, onlineStart, onlineEnd)) return 'online'
+    if (inWindow(nowMs, testStart, testEnd)) return 'testing'
+    if (inWindow(nowMs, devStart, devEnd)) return 'developing'
+
+    const phaseEnds = [onlineEnd, testEnd, devEnd].filter((v): v is number => v !== null)
     const lastPhaseEnd = phaseEnds.length ? Math.max(...phaseEnds) : null
-    const totalEnd = ts(w.endAt)
     if (lastPhaseEnd !== null && nowMs > lastPhaseEnd) return 'offline'
     if (totalEnd !== null && nowMs > totalEnd) return 'offline'
 
-    const phaseStarts = [w.devStartAt, w.testStartAt, w.onlineStartAt].map(ts).filter((v): v is number => v !== null)
+    const phaseStarts = [devStart, testStart, onlineStart].filter((v): v is number => v !== null)
     const firstPhaseStart = phaseStarts.length ? Math.min(...phaseStarts) : null
     if (firstPhaseStart !== null && nowMs < firstPhaseStart) return 'planning'
 
     // 阶段间隙：展示已开启的最靠后阶段
-    const onlineStart = ts(w.onlineStartAt)
     if (onlineStart !== null && nowMs >= onlineStart) return 'online'
-    const testStart = ts(w.testStartAt)
     if (testStart !== null && nowMs >= testStart) return 'testing'
-    const devStart = ts(w.devStartAt)
     if (devStart !== null && nowMs >= devStart) return 'developing'
     return 'planning'
   }
 
-  const start = ts(w.startAt)
-  const end = ts(w.endAt)
+  const start = toMs(w.startAt)
+  const end = toMs(w.endAt)
   if (start !== null && nowMs < start) return 'planning'
   if (end !== null && nowMs > end) return 'ended'
   if (start === null && end === null) return 'planning'
   return 'ongoing'
 }
 
-/** 展示用状态：手动指定优先；自动模式按起止时间推导 */
+/**
+ * 展示用状态：手动指定优先；自动模式按当前时间实时推导。
+ * 读取全局时间刻度 nowTick，因此页面无需刷新即可在阶段切换时自动更新。
+ */
 export function activityState(activity: Activity): string {
   if (!activity.statusAuto) return activity.status
   if (activity.status === 'archived' || activity.status === 'cancelled') return activity.status
-  return deriveStatusFromTimes(activity)
+  return deriveStatusFromTimes(activity, new Date(nowTick.value))
 }
 
 export interface ActivityStatusInput {
@@ -406,7 +454,7 @@ export function activityProgress(activityId: string) {
  * ------------------------------------------------------------------ */
 
 export const stats = computed(() => {
-  const now = new Date()
+  const now = new Date(nowTick.value)
   const tasks = db.tasks.filter((t) => !t.archivedAt)
   const pending = tasks.filter((t) => t.status !== 'done' && t.status !== 'cancelled')
   const todayDue = pending.filter((t) => t.dueAt && dateKey(t.dueAt) === dateKey(now))
@@ -444,7 +492,7 @@ export const stats = computed(() => {
 export const weekTrend = computed(() => {
   const days: { label: string; created: number; done: number; date: Date }[] = []
   for (let i = 6; i >= 0; i--) {
-    const d = startOfDay(addDays(new Date(), -i))
+    const d = startOfDay(addDays(new Date(nowTick.value), -i))
     const next = endOfDay(d)
     const inDay = (iso: string | null) => {
       if (!iso) return false
@@ -462,7 +510,7 @@ export const weekTrend = computed(() => {
 })
 
 export const todayTaskList = computed(() => {
-  const today = dateKey(new Date())
+  const today = dateKey(new Date(nowTick.value))
   return db.tasks
     .filter(
       (t) =>
@@ -480,12 +528,11 @@ export const todayTaskList = computed(() => {
 
 export const upcomingActivities = computed(() =>
   db.activities
-    .filter(
-      (a) =>
-        a.status !== 'archived' &&
-        a.status !== 'cancelled' &&
-        (!a.endAt || new Date(a.endAt).getTime() >= Date.now()),
-    )
+    .filter((a) => {
+      const shown = activityState(a)
+      if (shown === 'archived' || shown === 'cancelled') return false
+      return !a.endAt || new Date(a.endAt).getTime() >= nowTick.value
+    })
     .sort((a, b) => {
       const at = a.startAt ? new Date(a.startAt).getTime() : Number.MAX_SAFE_INTEGER
       const bt = b.startAt ? new Date(b.startAt).getTime() : Number.MAX_SAFE_INTEGER
@@ -493,6 +540,129 @@ export const upcomingActivities = computed(() =>
     })
     .slice(0, 3),
 )
+
+/* ------------------------------------------------------------------ *
+ * 阶段倒计时 / 近期阶段列表（首页展示）
+ * ------------------------------------------------------------------ */
+
+/** “即将…”列表的默认观察窗口（天） */
+export const PHASE_SOON_DAYS = 14
+
+export type ActivityPhaseKey = 'dev' | 'test' | 'online'
+
+export const PHASE_LABEL: Record<ActivityPhaseKey, string> = {
+  dev: '开发',
+  test: '测试',
+  online: '上线',
+}
+
+export interface PhaseRange {
+  startAt: string | null
+  endAt: string | null
+}
+
+/**
+ * 活动的阶段区间。
+ * 老数据没有阶段时间时，把总周期的开始/结束当作上线起止，倒计时依然可用。
+ */
+export function phaseRanges(a: Activity): Record<ActivityPhaseKey, PhaseRange> {
+  const hasPhases = !!(a.devStartAt || a.testStartAt || a.onlineStartAt)
+  const legacy = !hasPhases
+  return {
+    dev: { startAt: a.devStartAt, endAt: a.devEndAt },
+    test: { startAt: a.testStartAt, endAt: a.testEndAt },
+    online: {
+      startAt: a.onlineStartAt ?? (legacy ? a.startAt : null),
+      endAt: a.onlineEndAt ?? a.endAt,
+    },
+  }
+}
+
+/** 按自然日算差：今天为 0、明天为 1、已过期 -n */
+export function daysUntil(target: string | null, from: Date = new Date(nowTick.value)): number | null {
+  if (!target) return null
+  const t = new Date(target)
+  if (Number.isNaN(t.getTime())) return null
+  return Math.round((startOfDay(t).getTime() - startOfDay(from).getTime()) / 86400000)
+}
+
+function phaseTrackedActivities(): Activity[] {
+  return db.activities.filter((a) => {
+    const shown = activityState(a)
+    return shown !== 'archived' && shown !== 'cancelled'
+  })
+}
+
+export interface PhaseCountdown {
+  key: ActivityPhaseKey
+  label: string
+  /** 最近一次即将进入该阶段的时间；没有未来排期时为 null */
+  at: string | null
+  activityId: string | null
+  activityName: string | null
+  days: number | null
+}
+
+/** 距开发 / 测试 / 上线还有多少天（取最近一个未开始的活动阶段） */
+export const phaseCountdowns = computed<PhaseCountdown[]>(() => {
+  const nowMs = nowTick.value
+  const list = phaseTrackedActivities()
+  return (['dev', 'test', 'online'] as ActivityPhaseKey[]).map((key) => {
+    let best: { activity: Activity; at: number } | null = null
+    for (const a of list) {
+      const at = phaseRanges(a)[key].startAt
+      if (!at) continue
+      const t = new Date(at).getTime()
+      if (Number.isNaN(t) || t <= nowMs) continue
+      if (!best || t < best.at) best = { activity: a, at: t }
+    }
+    const at = best ? new Date(best.at).toISOString() : null
+    return {
+      key,
+      label: PHASE_LABEL[key],
+      at,
+      activityId: best?.activity.id ?? null,
+      activityName: best?.activity.name ?? null,
+      days: at ? daysUntil(at) : null,
+    }
+  })
+})
+
+export interface UpcomingPhaseItem {
+  activityId: string
+  name: string
+  businessId: string | null
+  /** 阶段时间点（测试开始 / 上线开始 / 上线结束） */
+  at: string
+  days: number
+}
+
+function upcomingPhaseItems(kind: 'test' | 'online' | 'offline', withinDays = PHASE_SOON_DAYS): UpcomingPhaseItem[] {
+  const nowMs = nowTick.value
+  const items: UpcomingPhaseItem[] = []
+  for (const a of phaseTrackedActivities()) {
+    const range = phaseRanges(a)
+    const at = kind === 'test' ? range.test.startAt : kind === 'online' ? range.online.startAt : range.online.endAt
+    if (!at) continue
+    const t = new Date(at).getTime()
+    if (Number.isNaN(t) || t < nowMs) continue
+    const days = daysUntil(at)
+    if (days === null || days > withinDays) continue
+    items.push({ activityId: a.id, name: a.name, businessId: a.businessId, at, days })
+  }
+  return items
+    .sort((x, y) => new Date(x.at).getTime() - new Date(y.at).getTime())
+    .slice(0, 4)
+}
+
+/** 即将进入测试的活动（默认看未来 14 天） */
+export const soonToTest = computed(() => upcomingPhaseItems('test'))
+
+/** 即将上线的活动 */
+export const soonToOnline = computed(() => upcomingPhaseItems('online'))
+
+/** 即将下线的活动（上线结束时间临近） */
+export const soonToOffline = computed(() => upcomingPhaseItems('offline'))
 
 /* ------------------------------------------------------------------ *
  * 提醒中心分组

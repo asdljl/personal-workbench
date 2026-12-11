@@ -1,6 +1,6 @@
 import { createApp } from 'vue'
 import App from './App.vue'
-import { initWorkspace } from './store/workspace'
+import { initWorkspace, startClock } from './store/workspace'
 import './styles/global.css'
 
 function escapeHtml(value: string) {
@@ -34,6 +34,9 @@ async function bootstrap() {
     renderBootError(err instanceof Error ? err.message : String(err))
     return
   }
+
+  // 启动全局时钟：活动阶段状态、倒计时会随时间自动刷新
+  startClock()
 
   createApp(App).mount(mount)
 }
