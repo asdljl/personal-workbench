@@ -1,6 +1,6 @@
 [package]
 name = "personal-workbench"
-version = "0.2.3"
+version = "0.2.4"
 description = "个人游戏活动管理工作台"
 authors = ["Personal Workbench"]
 edition = "2021"
